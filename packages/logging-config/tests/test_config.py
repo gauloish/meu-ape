@@ -66,3 +66,24 @@ def test_config_logger_idempotence(capsys: pytest.CaptureFixture[str]):
     captured = capsys.readouterr()
 
     assert captured.out.count("Log único") == 1
+
+
+def test_config_logger_normalizes_whitespace_and_empty_env(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """Garante normalização de espaços/caixa em level e fallback INFO para LOG_LEVEL vazio."""
+    config_logger(level="  warning  ")
+    logger.info("Ignorado")
+    logger.warning("Aceito")
+    out = capsys.readouterr().out
+    assert "Ignorado" not in out
+    assert "Aceito" in out
+
+    monkeypatch.setenv("LOG_LEVEL", "")
+    config_logger()
+    logger.debug("Debug filtrado")
+    logger.info("Info visível")
+    out2 = capsys.readouterr().out
+    assert "Debug filtrado" not in out2
+    assert "Info visível" in out2
