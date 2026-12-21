@@ -1,6 +1,5 @@
 """Testes unitários para validação de schemas Pydantic (schemas.py)."""
 
-import math
 from typing import Any
 
 import pytest
@@ -38,9 +37,38 @@ def test_inference_request_valid_minimal(valid_payload_minimal: dict[str, Any]):
     assert req.mobiliado is False
     assert req.casa_inteligente is False
 
-    # Coordenadas geográficas devem ser NaN por padrão
-    assert math.isnan(req.latitude)
-    assert math.isnan(req.longitude)
+    # Coordenadas geográficas são None por padrão (compatível com JSON null)
+    assert req.latitude is None
+    assert req.longitude is None
+
+
+def test_inference_request_accepts_null_and_decimals(
+    valid_payload_minimal: dict[str, Any],
+):
+    """Valida aceitação de null para coordenadas e decimais para área/condomínio."""
+    payload = {
+        **valid_payload_minimal,
+        "condominio": 450.75,
+        "area_m2": 68.5,
+        "latitude": None,
+        "longitude": None,
+    }
+    req = InferenceRequest.model_validate(payload)
+    assert req.condominio == 450.75
+    assert req.area_m2 == 68.5
+    assert req.latitude is None
+    assert req.longitude is None
+
+
+def test_inference_request_rejects_partial_coordinates(
+    valid_payload_minimal: dict[str, Any],
+):
+    """Rejeita payload informando apenas latitude sem longitude (ou vice-versa)."""
+    with pytest.raises(ValidationError, match="em conjunto"):
+        InferenceRequest.model_validate({**valid_payload_minimal, "latitude": -16.70})
+
+    with pytest.raises(ValidationError, match="em conjunto"):
+        InferenceRequest.model_validate({**valid_payload_minimal, "longitude": -49.27})
 
 
 def test_inference_request_valid_all_features(
@@ -154,7 +182,7 @@ def test_inference_request_valid_latitude(
     lat: float, valid_payload_minimal: dict[str, Any]
 ):
     """Valida latitude dentro do bounding box de Goiânia."""
-    payload = {**valid_payload_minimal, "latitude": lat}
+    payload = {**valid_payload_minimal, "latitude": lat, "longitude": -49.26}
     req = InferenceRequest.model_validate(payload)
     assert req.latitude == lat
 
@@ -167,7 +195,7 @@ def test_inference_request_invalid_latitude(
     lat_invalida: float, valid_payload_minimal: dict[str, Any]
 ):
     """Rejeita latitude fora do bounding box de Goiânia."""
-    payload = {**valid_payload_minimal, "latitude": lat_invalida}
+    payload = {**valid_payload_minimal, "latitude": lat_invalida, "longitude": -49.26}
     with pytest.raises(ValidationError):
         InferenceRequest.model_validate(payload)
 
@@ -177,7 +205,7 @@ def test_inference_request_valid_longitude(
     lon: float, valid_payload_minimal: dict[str, Any]
 ):
     """Valida longitude dentro do bounding box de Goiânia."""
-    payload = {**valid_payload_minimal, "longitude": lon}
+    payload = {**valid_payload_minimal, "latitude": -16.68, "longitude": lon}
     req = InferenceRequest.model_validate(payload)
     assert req.longitude == lon
 
@@ -190,7 +218,7 @@ def test_inference_request_invalid_longitude(
     lon_invalida: float, valid_payload_minimal: dict[str, Any]
 ):
     """Rejeita longitude fora do bounding box de Goiânia."""
-    payload = {**valid_payload_minimal, "longitude": lon_invalida}
+    payload = {**valid_payload_minimal, "latitude": -16.68, "longitude": lon_invalida}
     with pytest.raises(ValidationError):
         InferenceRequest.model_validate(payload)
 
