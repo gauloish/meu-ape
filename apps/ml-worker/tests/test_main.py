@@ -109,3 +109,43 @@ def test_cli_optimize_mode():
         mock_opt.assert_called_once()
         assert mock_opt.call_args.kwargs["n_trials"] == 10
         assert mock_opt.call_args.kwargs["k_folds"] == 3
+
+
+def test_cli_reads_env_var_defaults_when_flags_omitted(monkeypatch):
+    """Valida que variáveis de ambiente definem os padrões da CLI quando flags são omitidas."""
+    monkeypatch.setenv("DATASET_SOURCE", "org/env-dataset")
+    monkeypatch.setenv("N_TRIALS", "7")
+    monkeypatch.setenv("K_FOLDS", "4")
+    monkeypatch.setenv("REPO_ID", "org/env-model")
+    monkeypatch.setenv("HF_TOKEN", "hf_env_secret")
+
+    with (
+        patch.object(sys, "argv", ["main.py"]),
+        patch("src.main.train_model") as mock_train,
+    ):
+        main()
+
+        mock_train.assert_called_once_with(
+            dataset_source="org/env-dataset",
+            repo_id="org/env-model",
+            push_to_hub=False,
+            n_trials=7,
+            k_folds=4,
+        )
+
+    dummy_df = pd.DataFrame({"col": [1, 2]})
+    dummy_X = pd.DataFrame({"feat": [1, 2]})
+    dummy_y = pd.Series([100, 200])
+    with (
+        patch.object(sys, "argv", ["main.py", "--mode", "evaluate"]),
+        patch("src.main.load_data", return_value=dummy_df) as mock_load,
+        patch("src.main.prepare_data", return_value=(dummy_X, dummy_y)),
+        patch("src.main.get_feature_groups", return_value=MagicMock()),
+        patch(
+            "src.main.evaluate_pipeline",
+            return_value={"metrics_summary": {"mae": {"mean": 1000.0}}},
+        ),
+    ):
+        main()
+
+        mock_load.assert_called_once_with("org/env-dataset", token="hf_env_secret")
