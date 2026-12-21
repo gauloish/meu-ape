@@ -1,6 +1,7 @@
+"""Repositórios assíncronos de acesso ao cache de geocodificação no PostgreSQL."""
+
 from collections.abc import Iterable
 
-from logging_config import config_logger
 from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -9,23 +10,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.models import GeocodingCache, ReverseGeocodingCache
 
-config_logger()
-
 
 def normalize_address(address: str) -> str:
-    """Normaliza a string de endereço para uniformizar a busca na cache
+    """Normaliza a string de endereço para uniformizar a busca no cache.
 
     Args:
         address (str): Endereço bruto.
 
     Returns:
-        str: Endereço limpo, com caracteres em minúsculo e sem espaços desnecessários.
+        str: Endereço limpo, em minúsculas e sem espaços redundantes.
     """
     return " ".join(address.strip().lower().split())
 
 
 class GeocodingRepository:
+    """Repositório assíncrono para consulta e upsert na tabela ``geocoding_cache``."""
+
     def __init__(self, session: AsyncSession):
+        """Inicializa o repositório com uma sessão assíncrona do SQLAlchemy.
+
+        Args:
+            session (AsyncSession): Sessão assíncrona ativa.
+        """
         self.session = session
 
     async def get(self, address: str) -> GeocodingCache | None:
@@ -77,7 +83,7 @@ class GeocodingRepository:
         except SQLAlchemyError as e:
             await self.session.rollback()
             logger.error(
-                f"Erro ao fazer a busca das coordenadas de mútiplos endereços: {e}"
+                f"Erro ao fazer a busca das coordenadas de múltiplos endereços: {e}"
             )
 
             raise
@@ -155,18 +161,25 @@ class GeocodingRepository:
 
 
 class ReverseGeocodingRepository:
+    """Repositório assíncrono para consulta e upsert na tabela ``reverse_geocoding_cache``."""
+
     def __init__(self, session: AsyncSession):
+        """Inicializa o repositório com uma sessão assíncrona do SQLAlchemy.
+
+        Args:
+            session (AsyncSession): Sessão assíncrona ativa.
+        """
         self.session = session
 
     async def get(self, lat: float, lon: float) -> ReverseGeocodingCache | None:
-        """Obtém o endereço (rua e bairro) dadas as coordenadas de entrada (geocodificação reversa).
+        """Obtém o endereço armazenado em cache para o par de coordenadas informado.
 
         Args:
-            lat (float): Latitude.
-            lon (float): Longitude.
+            lat (float): Latitude geográfica.
+            lon (float): Longitude geográfica.
 
         Returns:
-            ReverseGeocodingCache | None: Endereço buscado. Se não encontrado, retorna nulo.
+            ReverseGeocodingCache | None: Registro em cache ou ``None`` se ausente.
         """
         key = ReverseGeocodingCache.make_key(lat, lon)
 
@@ -177,21 +190,20 @@ class ReverseGeocodingRepository:
             await self.session.rollback()
 
             logger.error(
-                f"Erro ao fazer a busca pelo endereços das coordenadas ({lat}, {lon}): {e}"
+                f"Erro ao buscar o endereço das coordenadas ({lat}, {lon}): {e}"
             )
             raise
 
     async def get_many(
         self, coords: Iterable[tuple[float, float]]
     ) -> dict[str, ReverseGeocodingCache]:
-        """
-        Get multiple reverse geocoding cache records by coordinate tuples.
+        """Consulta múltiplos registros de cache reverso por tuplas de coordenadas.
 
         Args:
-            coords (Iterable[tuple[float, float]]): List of (lat, lon) tuples.
+            coords (Iterable[tuple[float, float]]): Coleção de tuplas ``(latitude, longitude)``.
 
         Returns:
-            dict[str, ReverseGeocodingCache]: Map of coord_key -> ReverseGeocodingCache.
+            dict[str, ReverseGeocodingCache]: Mapa de ``coord_key`` para o registro em cache.
         """
         keys_map = {
             ReverseGeocodingCache.make_key(lat, lon): (lat, lon) for lat, lon in coords
@@ -217,22 +229,22 @@ class ReverseGeocodingRepository:
     async def add(
         self, cache_obj: ReverseGeocodingCache, auto_commit: bool = True
     ) -> None:
-        """Adicionar/atualizar o objeto
+        """Adiciona ou atualiza um registro de geocodificação reversa no cache.
 
         Args:
-            cache_obj (ReverseGeocodingCache): Cache record.
-            auto_commit (bool): If True, commit.
+            cache_obj (ReverseGeocodingCache): Registro a persistir.
+            auto_commit (bool, optional): Se True, efetua commit imediato. Padrão é True.
         """
         await self.add_many([cache_obj], auto_commit=auto_commit)
 
     async def add_many(
         self, cache_objs: Iterable[ReverseGeocodingCache], auto_commit: bool = True
     ) -> None:
-        """Add or update multiple reverse geocoding cache records using upsert.
+        """Adiciona ou atualiza múltiplos registros de geocodificação reversa via upsert.
 
         Args:
-            cache_objs (Iterable[ReverseGeocodingCache]): List of cache records.
-            auto_commit (bool): If True, commit.
+            cache_objs (Iterable[ReverseGeocodingCache]): Coleção de registros a persistir.
+            auto_commit (bool, optional): Se True, efetua commit imediato. Padrão é True.
         """
         items = list(cache_objs)
         if not items:
@@ -274,5 +286,7 @@ class ReverseGeocodingRepository:
         except SQLAlchemyError as e:
             if auto_commit:
                 await self.session.rollback()
-            logger.error(f"Error adding multiple reverse geocoding entries: {e}")
+            logger.error(
+                f"Erro ao adicionar múltiplos registros de geocodificação reversa: {e}"
+            )
             raise

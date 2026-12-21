@@ -26,7 +26,7 @@ Suas principais atribuições incluem:
 ```
 apps/geocoding-api/
 ├── src/
-│   ├── main.py                 # Inicialização da aplicação FastAPI, CORS, rate limiter e lifespan
+│   ├── main.py                 # Inicialização da aplicação FastAPI, rate limiter e lifespan
 │   ├── config.py               # Configurações e variáveis de ambiente via Pydantic Settings
 │   ├── dependencies.py         # Injeção de dependências (sessão SQLAlchemy e cliente HTTPX)
 │   ├── security.py             # Verificação de chave de autenticação M2M (X-API-Key)
@@ -204,7 +204,7 @@ curl -X GET "http://localhost:8002/geocoding/search?address=Praca+do+Trabalhador
 Processa múltiplos endereços em uma única requisição com resolução via cache e chamadas concorrentes ao Nominatim.
 
 **Parâmetros do Corpo (`BatchGeocodingRequest`):**
-- `addresses` (`list[str]`, obrigatório): Lista de endereços contendo entre 1 e 500 itens.
+- `addresses` (`list[str]`, obrigatório): Lista de endereços contendo entre 1 e 100 itens.
 
 **Exemplo de Requisição:**
 
@@ -295,7 +295,7 @@ curl -X GET "http://localhost:8002/geocoding/reverse?lat=-16.66334&lon=-49.26173
 Processa múltiplos pares de coordenadas em lote.
 
 **Parâmetros do Corpo (`BatchReverseGeocodingRequest`):**
-- `coordinates` (`list[CoordinateRequest]`, obrigatório): Lista contendo entre 1 e 500 pares de latitude e longitude.
+- `coordinates` (`list[CoordinateRequest]`, obrigatório): Lista contendo entre 1 e 100 pares de latitude e longitude.
 
 **Exemplo de Requisição:**
 

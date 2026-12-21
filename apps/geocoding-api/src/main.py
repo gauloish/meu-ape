@@ -1,3 +1,5 @@
+"""Aplicação principal FastAPI da API de Geocodificação em Cache."""
+
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any, cast
@@ -15,11 +17,19 @@ from src.database.engine import engine
 from src.rate_limiter import limiter
 from src.routers import geocoding_router, health_router
 
-config_logger()
+config_logger(level=settings.log_level)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """Gerencia o ciclo de vida do cliente HTTPX e do pool do PostgreSQL.
+
+    Args:
+        app (FastAPI): Instância da aplicação FastAPI.
+
+    Yields:
+        None: Controle devolvido durante a execução ativa da aplicação.
+    """
     logger.info("Iniciando a API de Geocodificação...")
 
     # Configure persistent global HTTP client

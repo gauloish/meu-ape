@@ -1,3 +1,5 @@
+"""Modelos ORM SQLAlchemy para o cache de geocodificação direta e reversa."""
+
 import json
 
 from sqlalchemy import Float, String, Text
@@ -7,6 +9,8 @@ from src.database.base import Base
 
 
 class GeocodingCache(Base):
+    """Registro de cache de geocodificação direta (endereço normalizado -> coordenadas)."""
+
     __tablename__ = "geocoding_cache"
 
     address: Mapped[str] = mapped_column(String, primary_key=True)
@@ -20,6 +24,8 @@ class GeocodingCache(Base):
 
 
 class ReverseGeocodingCache(Base):
+    """Registro de cache de geocodificação reversa (chave de coordenadas -> JSON Nominatim)."""
+
     __tablename__ = "reverse_geocoding_cache"
 
     coord_key: Mapped[str] = mapped_column(String, primary_key=True)
@@ -29,19 +35,24 @@ class ReverseGeocodingCache(Base):
 
     @classmethod
     def make_key(cls, lat: float, lon: float, precision: int = 5) -> str:
-        """Gera uma string com as coordenadas da geocodificação normalizadas.
+        """Gera uma chave textual determinística para um par de coordenadas.
 
         Args:
-            lat (float): Latitude.
-            lon (float): Longitude
-            precision (int, optional): Precisão da normalização. Defaults to 5.
+            lat (float): Latitude em graus decimais.
+            lon (float): Longitude em graus decimais.
+            precision (int, optional): Número de casas decimais para arredondamento. Padrão é 5.
 
         Returns:
-            str: String com as coordenadas normalizadas.
+            str: String normalizada no formato ``"<lat>,<lon>"``.
         """
         return f"{round(lat, precision):.{precision}f},{round(lon, precision):.{precision}f}"
 
     def get_data(self) -> dict:
+        """Desserializa o payload JSON bruto retornado pelo Nominatim.
+
+        Returns:
+            dict: Dicionário com os atributos de endereço armazenados.
+        """
         return json.loads(self.raw_data_json)
 
     def __repr__(self) -> str:

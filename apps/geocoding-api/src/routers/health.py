@@ -1,9 +1,10 @@
+"""Roteador de verificação de saúde operacional da Geocoding API."""
+
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse
-from logging_config import config_logger
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,8 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.dependencies import get_db, get_http_client
 from src.schemas import HealthResponse
-
-config_logger()
 
 router = APIRouter(tags=["Health"])
 
@@ -24,11 +23,19 @@ router = APIRouter(tags=["Health"])
     summary="Verifica se a API e suas dependências estão ativas",
 )
 async def health_check(
-    response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
 ) -> HealthResponse | JSONResponse:
-    """Diagnóstico ativo da API, PostgreSQL e Nominatim. Endpoint Público."""
+    """Executa diagnóstico ativo da API, do PostgreSQL e do servidor Nominatim.
+
+    Args:
+        db (AsyncSession): Sessão assíncrona do banco de dados de cache.
+        client (httpx.AsyncClient): Cliente HTTP compartilhado para o Nominatim.
+
+    Returns:
+        HealthResponse | JSONResponse: Status 200 quando todas as dependências respondem,
+            ou ``JSONResponse`` com status 503 em caso de degradação/indisponibilidade.
+    """
     db_healthy = False
     nominatim_healthy = False
 
