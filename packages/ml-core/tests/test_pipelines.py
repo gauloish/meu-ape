@@ -7,6 +7,7 @@ from ml_core.estimators import Regressor
 from ml_core.pipelines import (
     FeatureGroups,
     create_training_pipeline,
+    expand_feature_groups,
     get_feature_groups,
     get_preprocessor,
     get_transformers,
@@ -115,8 +116,21 @@ def test_feature_groups_properties_and_factory(sample_pipeline_data):
     assert "tipo_imovel" in detected_groups.categorical_features
 
     # TypeError para entrada inválida
-    with pytest.raises(TypeError, match="deve ser um pd.DataFrame"):
-        get_feature_groups([1, 2, 3])  # type: ignore
+    with pytest.raises(TypeError, match=r"deve ser um pd\.DataFrame"):
+        get_feature_groups([1, 2, 3])  # ty: ignore[invalid-argument-type]
+
+
+def test_expand_feature_groups_includes_engineered_columns(sample_pipeline_data):
+    """Garante que todas as 34 features engenheiradas são incorporadas ao FeatureGroups."""
+    _, _, groups = sample_pipeline_data
+    expanded = expand_feature_groups(groups)
+
+    assert "faixa_area_m2" in expanded.ordinal_features
+    assert "faixa_condominio" in expanded.ordinal_features
+    assert "cluster" in expanded.categorical_features
+    assert "distancia_parque_flamboyant_km" in expanded.numeric_features
+    assert "area_m2_por_quartos" in expanded.numeric_features
+    assert len(expanded.all_features) == len(groups.all_features) + 34
 
 
 def test_cast_bool_to_float():
@@ -207,7 +221,7 @@ def test_pipeline_fit_and_predict_end_to_end(sample_pipeline_data):
     assert np.all(np.isfinite(preds))
     assert np.all(preds > 50_000.0)
 
-    # Avaliação do regressor
+    # Avaliação do regressor e verificação de que features engenheiradas alcançam o modelo
     feature_pipeline = Pipeline(
         [
             ("transformers", pipeline.named_steps["transformers"]),
@@ -215,6 +229,12 @@ def test_pipeline_fit_and_predict_end_to_end(sample_pipeline_data):
         ]
     )
     X_transformed = feature_pipeline.transform(df)
+    output_names = list(pipeline.named_steps["preprocessor"].get_feature_names_out())
+    assert any("distancia_parque_flamboyant_km" in name for name in output_names)
+    assert any("area_m2_por_quartos" in name for name in output_names)
+    assert any("faixa_area_m2" in name for name in output_names)
+    assert any("cluster" in name for name in output_names)
+
     metrics = pipeline.named_steps["model"].evaluate(X_transformed, y)
 
     assert metrics.r2 > 0.3

@@ -179,26 +179,119 @@ def get_preprocessor(
     )
 
 
+def _merge_unique(existing: list[str], additions: list[str]) -> list[str]:
+    """Combina duas listas de nomes de colunas preservando a ordem e sem duplicatas.
+
+    Args:
+        existing (list[str]): Lista original de nomes de colunas.
+        additions (list[str]): Novas colunas geradas pelos transformadores.
+
+    Returns:
+        list[str]: Lista unificada sem elementos repetidos.
+    """
+    return list(dict.fromkeys([*existing, *additions]))
+
+
+def expand_feature_groups(
+    feature_groups: FeatureGroups,
+    bins_discretizer_enabled: bool = True,
+    cluster_enabled: bool = True,
+    geodesic_distance_enabled: bool = True,
+    ratio_enabled: bool = True,
+) -> FeatureGroups:
+    """Expande `FeatureGroups` com as colunas engenheiradas criadas por `get_transformers`.
+
+    Garante que o `ColumnTransformer` (com ``remainder="drop"``) não descarte as features
+    geradas dinamicamente na etapa ``transformers`` antes do estimador final.
+
+    Args:
+        feature_groups (FeatureGroups): Grupos originais extraídos antes dos transformadores.
+        bins_discretizer_enabled (bool, optional): Se True, adiciona colunas ``faixa_*`` como ordinais.
+            Padrão é True.
+        cluster_enabled (bool, optional): Se True, adiciona ``cluster`` como categórica nominal.
+            Padrão é True.
+        geodesic_distance_enabled (bool, optional): Se True, adiciona distâncias ``distancia_*_km`` como numéricas.
+            Padrão é True.
+        ratio_enabled (bool, optional): Se True, adiciona razões ``*_por_*`` como numéricas.
+            Padrão é True.
+
+    Returns:
+        FeatureGroups: Nova instância contendo tanto as features originais quanto as engenheiradas.
+    """
+    numeric_additions: list[str] = []
+    categorical_additions: list[str] = []
+    ordinal_additions: list[str] = []
+
+    if bins_discretizer_enabled:
+        ordinal_additions.extend(f"faixa_{col}" for col, _, _ in BINS_INFO)
+
+    if cluster_enabled:
+        categorical_additions.append("cluster")
+
+    if geodesic_distance_enabled:
+        numeric_additions.extend(f"distancia_{point}_km" for point in POINTS)
+
+    if ratio_enabled:
+        numeric_additions.extend(f"{num}_por_{den}" for num, den in PAIRS)
+
+    return FeatureGroups(
+        numeric_features=_merge_unique(
+            feature_groups.numeric_features, numeric_additions
+        ),
+        categorical_features=_merge_unique(
+            feature_groups.categorical_features, categorical_additions
+        ),
+        ordinal_features=_merge_unique(
+            feature_groups.ordinal_features, ordinal_additions
+        ),
+        boolean_features=list(feature_groups.boolean_features),
+    )
+
+
 def create_training_pipeline(
     feature_groups: FeatureGroups,
     model: BaseEstimator | None = None,
     remainder: str = "drop",
+    bins_discretizer_enabled: bool = True,
+    cluster_enabled: bool = True,
+    geodesic_distance_enabled: bool = True,
+    ratio_enabled: bool = True,
     **model_kwargs: Any,
 ) -> Pipeline:
     """Cria a pipeline completa de treinamento contendo transformadores, pré-processamento e o estimador Regressor.
 
+    Expande automaticamente ``feature_groups`` com as colunas criadas pelos transformadores
+    ativos para que todas alcancem o estimador após o ``ColumnTransformer``.
+
     Args:
-        model (BaseEstimator | None): Instância do estimador a utilizar. Se None, instancia um `Regressor`.
-        feature_groups (FeatureGroups): Definição de grupos de colunas por tipo.
-        remainder (str): Comportamento para colunas extras no preprocessor. Padrão: 'drop'.
-        **model_kwargs (Any): Argumentos adicionais para inicializar o `Regressor` caso `model` seja None.
+        feature_groups (FeatureGroups): Definição de grupos de colunas de entrada por tipo.
+        model (BaseEstimator | None, optional): Instância do estimador a utilizar.
+            Se None, instancia um ``Regressor``. Padrão é None.
+        remainder (str, optional): Comportamento para colunas extras no preprocessor. Padrão é 'drop'.
+        bins_discretizer_enabled (bool, optional): Habilita ``BinsDiscretizer``. Padrão é True.
+        cluster_enabled (bool, optional): Habilita ``ClusterTransformer``. Padrão é True.
+        geodesic_distance_enabled (bool, optional): Habilita ``GeodesicDistanceTransformer``. Padrão é True.
+        ratio_enabled (bool, optional): Habilita ``RatioTransformer``. Padrão é True.
+        **model_kwargs (Any): Argumentos adicionais para inicializar o ``Regressor`` caso ``model`` seja None.
 
     Returns:
         Pipeline: Pipeline de Machine Learning completo e pronto para fit/predict.
     """
-    transformers = get_transformers()
-    preprocessor = get_preprocessor(
+    transformers = get_transformers(
+        bins_discretizer_enabled=bins_discretizer_enabled,
+        cluster_enabled=cluster_enabled,
+        geodesic_distance_enabled=geodesic_distance_enabled,
+        ratio_enabled=ratio_enabled,
+    )
+    expanded_groups = expand_feature_groups(
         feature_groups=feature_groups,
+        bins_discretizer_enabled=bins_discretizer_enabled,
+        cluster_enabled=cluster_enabled,
+        geodesic_distance_enabled=geodesic_distance_enabled,
+        ratio_enabled=ratio_enabled,
+    )
+    preprocessor = get_preprocessor(
+        feature_groups=expanded_groups,
         remainder=remainder,
     )
 
