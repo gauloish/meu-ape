@@ -6,7 +6,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
-from training.train import load_data, prepare_data, train_model
+
+from src.training.train import load_data, prepare_data, train_model
 
 
 @pytest.fixture
@@ -66,10 +67,24 @@ def test_load_data_huggingface_hub():
     mock_dataset_item = MagicMock()
     mock_dataset_item.to_pandas.return_value = pd.DataFrame({"hf_col": [100]})
     with patch(
-        "training.train.load_dataset", return_value=mock_dataset_item
+        "src.training.train.load_dataset", return_value=mock_dataset_item
     ) as mock_load:
         result = load_data("usuario/dataset-teste")
         mock_load.assert_called_once_with("usuario/dataset-teste", split="train")
+        assert "hf_col" in result.columns
+
+
+def test_load_data_huggingface_hub_with_token():
+    """Testa load_data repassando token para dataset privado no Hugging Face Hub."""
+    mock_dataset_item = MagicMock()
+    mock_dataset_item.to_pandas.return_value = pd.DataFrame({"hf_col": [100]})
+    with patch(
+        "src.training.train.load_dataset", return_value=mock_dataset_item
+    ) as mock_load:
+        result = load_data("usuario/dataset-privado", token="hf_priv_token")
+        mock_load.assert_called_once_with(
+            "usuario/dataset-privado", split="train", token="hf_priv_token"
+        )
         assert "hf_col" in result.columns
 
 
@@ -83,7 +98,7 @@ def test_load_data_invalid_source():
 
 def test_prepare_data_success(synthetic_raw_df):
     """Testa a separação de X e y com mock no DataPreprocessor."""
-    with patch("training.train.DataPreprocessor") as mock_dp_cls:
+    with patch("src.training.train.DataPreprocessor") as mock_dp_cls:
         mock_dp_instance = MagicMock()
         mock_dp_instance.return_value = synthetic_raw_df
         mock_dp_cls.return_value = mock_dp_instance
@@ -98,7 +113,7 @@ def test_prepare_data_success(synthetic_raw_df):
 def test_prepare_data_missing_target(synthetic_raw_df):
     """Testa se lança KeyError se a coluna 'preco' não existir após pré-processamento."""
     df_no_price = synthetic_raw_df.drop(columns=["preco"])
-    with patch("training.train.DataPreprocessor") as mock_dp_cls:
+    with patch("src.training.train.DataPreprocessor") as mock_dp_cls:
         mock_dp_instance = MagicMock()
         mock_dp_instance.return_value = df_no_price
         mock_dp_cls.return_value = mock_dp_instance
@@ -110,13 +125,13 @@ def test_prepare_data_missing_target(synthetic_raw_df):
 def test_train_model_local_export(synthetic_raw_df, tmp_path: Path):
     """Testa o treinamento e salvamento local de artefatos (model.joblib e metrics.json)."""
     with (
-        patch("training.train.DataPreprocessor") as mock_dp_cls,
+        patch("src.training.train.DataPreprocessor") as mock_dp_cls,
         patch(
-            "training.train.optimize_hyperparameters",
+            "src.training.train.optimize_hyperparameters",
             return_value=({"model__max_depth": 3}, 25000.0),
         ),
         patch(
-            "training.train.evaluate_pipeline",
+            "src.training.train.evaluate_pipeline",
             return_value={"metrics_summary": {"mae": {"mean": 25000.0}}},
         ),
         patch("joblib.dump") as mock_joblib_dump,
@@ -139,6 +154,7 @@ def test_train_model_local_export(synthetic_raw_df, tmp_path: Path):
         assert "best_cv_mae" in result
         assert result["best_cv_mae"] == 25000.0
         assert "evaluation" in result
+        assert "environment" in result
         mock_joblib_dump.assert_called_once()
         assert (tmp_path / "metrics.json").exists()
 
@@ -146,12 +162,12 @@ def test_train_model_local_export(synthetic_raw_df, tmp_path: Path):
 def test_train_model_push_to_hub_success(synthetic_raw_df, tmp_path: Path):
     """Garante que o upload para o Hugging Face Hub chama as APIs corretas via mock."""
     with (
-        patch("training.train.DataPreprocessor") as mock_dp_cls,
+        patch("src.training.train.DataPreprocessor") as mock_dp_cls,
         patch(
-            "training.train.optimize_hyperparameters",
+            "src.training.train.optimize_hyperparameters",
             return_value=({"model__max_depth": 3}, 30000.0),
         ),
-        patch("training.train.HfApi") as mock_hf_api_cls,
+        patch("src.training.train.HfApi") as mock_hf_api_cls,
         patch("joblib.dump"),
     ):
         mock_dp_instance = MagicMock()
@@ -185,24 +201,18 @@ def test_train_model_push_to_hub_success(synthetic_raw_df, tmp_path: Path):
             repo_id="usuario/meu-ape-model-test",
             repo_type="model",
             token="hf_test_token_secret",
+            allow_patterns=["model.joblib", "metrics.json"],
         )
 
 
-def test_train_model_push_to_hub_missing_token_raises(synthetic_raw_df, tmp_path: Path):
-    """Testa se lança ValueError quando push_to_hub=True mas nenhum token é fornecido."""
+def test_train_model_push_to_hub_missing_token_raises_fail_fast(
+    synthetic_raw_df, tmp_path: Path
+):
+    """Testa falha imediata (fail-fast) quando push_to_hub=True sem token antes de rodar Optuna."""
     with (
-        patch("training.train.DataPreprocessor") as mock_dp_cls,
-        patch(
-            "training.train.optimize_hyperparameters",
-            return_value=({"model__max_depth": 3}, 30000.0),
-        ),
-        patch("joblib.dump"),
+        patch("src.training.train.optimize_hyperparameters") as mock_opt,
         patch("os.getenv", return_value=None),
     ):
-        mock_dp_instance = MagicMock()
-        mock_dp_instance.return_value = synthetic_raw_df
-        mock_dp_cls.return_value = mock_dp_instance
-
         with pytest.raises(ValueError, match="HF_TOKEN"):
             train_model(
                 dataset_source=synthetic_raw_df,
@@ -215,24 +225,14 @@ def test_train_model_push_to_hub_missing_token_raises(synthetic_raw_df, tmp_path
                 output_dir=tmp_path,
                 random_state=42,
             )
+        mock_opt.assert_not_called()
 
 
-def test_train_model_push_to_hub_missing_repo_id_raises(
+def test_train_model_push_to_hub_missing_repo_id_raises_fail_fast(
     synthetic_raw_df, tmp_path: Path
 ):
-    """Testa se lança ValueError quando push_to_hub=True mas repo_id é None."""
-    with (
-        patch("training.train.DataPreprocessor") as mock_dp_cls,
-        patch(
-            "training.train.optimize_hyperparameters",
-            return_value=({"model__max_depth": 3}, 30000.0),
-        ),
-        patch("joblib.dump"),
-    ):
-        mock_dp_instance = MagicMock()
-        mock_dp_instance.return_value = synthetic_raw_df
-        mock_dp_cls.return_value = mock_dp_instance
-
+    """Testa falha imediata (fail-fast) quando push_to_hub=True sem repo_id."""
+    with patch("src.training.train.optimize_hyperparameters") as mock_opt:
         with pytest.raises(ValueError, match="repo_id"):
             train_model(
                 dataset_source=synthetic_raw_df,
@@ -245,3 +245,4 @@ def test_train_model_push_to_hub_missing_repo_id_raises(
                 output_dir=tmp_path,
                 random_state=42,
             )
+        mock_opt.assert_not_called()

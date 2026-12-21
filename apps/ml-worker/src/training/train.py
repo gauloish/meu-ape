@@ -1,7 +1,9 @@
 """Módulo de treinamento para produção e publicação de artefatos no Hugging Face Hub."""
 
+import importlib.metadata
 import json
 import os
+import platform
 from pathlib import Path
 from typing import Any
 
@@ -9,26 +11,46 @@ import joblib
 import pandas as pd
 from datasets import load_dataset
 from dotenv import load_dotenv
-from evaluation.evaluate import evaluate_pipeline
 from huggingface_hub import HfApi
-from logging_config import config_logger
 from loguru import logger
 from ml_core.pipelines import (
     create_training_pipeline,
     get_feature_groups,
 )
 from ml_core.preprocessing.data_preprocessor import DataPreprocessor
-from optimization.optimize import optimize_hyperparameters
 
-config_logger()
+from src.evaluation.evaluate import evaluate_pipeline
+from src.optimization.optimize import optimize_hyperparameters
+
 load_dotenv()
 
 
-def load_data(dataset_source: str | pd.DataFrame) -> pd.DataFrame:
+def _collect_environment_metadata() -> dict[str, str]:
+    """Coleta versões das bibliotecas críticas de serialização e inferência.
+
+    Returns:
+        dict[str, str]: Mapa de nome do pacote para a versão instalada no ambiente de treino.
+    """
+    packages = ("ml-core", "scikit-learn", "xgboost", "pandas", "numpy", "joblib")
+    metadata: dict[str, str] = {"python": platform.python_version()}
+    for pkg in packages:
+        try:
+            metadata[pkg] = importlib.metadata.version(pkg)
+        except importlib.metadata.PackageNotFoundError:
+            metadata[pkg] = "unknown"
+    return metadata
+
+
+def load_data(
+    dataset_source: str | pd.DataFrame,
+    token: str | None = None,
+) -> pd.DataFrame:
     """Carrega o dataset bruto a partir do Hugging Face Hub, caminho de arquivo ou DataFrame.
 
     Args:
-        dataset_source (str | pd.DataFrame): Nome do dataset HF Hub, caminho local Parquet/CSV, ou DataFrame.
+        dataset_source (str | pd.DataFrame): Nome do dataset HF Hub, caminho local Parquet/CSV ou DataFrame.
+        token (str | None, optional): Token do Hugging Face Hub para leitura de datasets privados.
+            Padrão é None.
 
     Returns:
         pd.DataFrame: DataFrame bruto carregado.
@@ -52,7 +74,11 @@ def load_data(dataset_source: str | pd.DataFrame) -> pd.DataFrame:
 
         else:
             logger.info(f"Carregando dataset do Hugging Face Hub: {dataset_source}")
-            df = pd.DataFrame(load_dataset(dataset_source, split="train").to_pandas())
+            if token:
+                ds = load_dataset(dataset_source, split="train", token=token)
+            else:
+                ds = load_dataset(dataset_source, split="train")
+            df = pd.DataFrame(ds.to_pandas())
 
         return df
 
@@ -105,35 +131,51 @@ def train_model(
     """Orquestra o ciclo completo de treinamento para produção e publicação no Hugging Face Hub.
 
     Fluxo:
-    1. Carrega dados brutos e executa `DataPreprocessor`.
-    2. Separa X e y.
-    3. Se `run_evaluation=True`, roda Validação Cruzada Aninhada (`evaluate.py`) para extrair métricas confiáveis.
-    4. Otimiza os hiperparâmetros no dataset total (`optimize.py`).
-    5. Treina o pipeline final com 100% dos dados.
-    6. Salva `model.joblib` e `metrics.json`.
-    7. Envia os artefatos para o Hugging Face Hub se `push_to_hub=True`.
+    1. Valida credenciais e ``repo_id`` antecipadamente (fail-fast) quando ``push_to_hub=True``.
+    2. Carrega dados brutos e executa ``DataPreprocessor``.
+    3. Separa ``X`` e ``y``.
+    4. Se ``run_evaluation=True``, roda Validação Cruzada Aninhada (``evaluate.py``) para extrair métricas confiáveis.
+    5. Otimiza os hiperparâmetros no dataset total (``optimize.py``).
+    6. Treina o pipeline final com 100% dos dados.
+    7. Salva ``model.joblib`` e ``metrics.json`` (incluindo metadados de ambiente).
+    8. Envia exclusivamente os artefatos gerados para o Hugging Face Hub se ``push_to_hub=True``.
 
     Args:
-        dataset_source (str | pd.DataFrame): Nome do dataset HF Hub ou DataFrame bruto.
-        repo_id (str | None): Repositório do Hugging Face para envio (ex: 'usuario/meu-ape-model').
-        push_to_hub (bool): Se True, publica os artefatos no HF Hub.
-        token (str | None): Token do HF Hub. Se None, tenta ler de `os.getenv("HF_TOKEN")`.
-        n_trials (int): Número de trials do Optuna. Padrão: 20.
-        k_folds (int): Número de folds para CV. Padrão: 5.
-        run_evaluation (bool): Se True, executa Nested CV para extração de métricas.
-        output_dir (str | Path): Diretório local para salvar os artefatos antes do upload.
-        random_state (int | None): Semente aleatória. Padrão: 42.
+        dataset_source (str | pd.DataFrame): Nome do dataset HF Hub, caminho local ou DataFrame bruto.
+        repo_id (str | None, optional): Repositório do Hugging Face para envio (ex: 'usuario/meu-ape-model').
+            Padrão é None.
+        push_to_hub (bool, optional): Se True, publica os artefatos no HF Hub. Padrão é False.
+        token (str | None, optional): Token do HF Hub. Se None, lê ``os.getenv("HF_TOKEN")``. Padrão é None.
+        n_trials (int, optional): Número de trials do Optuna. Padrão é 20.
+        k_folds (int, optional): Número de folds para CV. Padrão é 5.
+        run_evaluation (bool, optional): Se True, executa Nested CV para extração de métricas. Padrão é True.
+        output_dir (str | Path, optional): Diretório local para salvar os artefatos antes do upload.
+            Padrão é ``"artifacts"``.
+        random_state (int | None, optional): Semente aleatória. Padrão é 1667.
 
     Returns:
         dict[str, Any]: Dicionário com metadados do treino, melhores parâmetros e métricas.
 
     Raises:
-        ValueError: Se `push_to_hub` for True mas o token ou repo_id não for informado.
+        ValueError: Se ``push_to_hub`` for True mas o token ou ``repo_id`` não for informado.
     """
+    hf_token = token or os.getenv("HF_TOKEN") or None
+
+    if push_to_hub:
+        if not hf_token:
+            raise ValueError(
+                "O parâmetro 'push_to_hub' é True, mas nenhum token do Hugging Face foi encontrado em 'token' ou na variável de ambiente 'HF_TOKEN'."
+            )
+
+        if not repo_id:
+            raise ValueError(
+                "O parâmetro 'repo_id' deve ser informado para publicar no Hugging Face Hub."
+            )
+
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
-    df = load_data(dataset_source)
+    df = load_data(dataset_source, token=hf_token)
     X, y = prepare_data(df)
     feature_groups = get_feature_groups(X)
 
@@ -157,7 +199,7 @@ def train_model(
     best_params, best_score = optimize_hyperparameters(
         X=X,
         y=y,
-        n_trials=n_trials * k_folds,
+        n_trials=n_trials,
         k_folds=k_folds,
         random_state=random_state,
         feature_groups=feature_groups,
@@ -182,6 +224,7 @@ def train_model(
         "best_params": best_params_jsonable,
         "n_samples": len(y),
         "n_features": int(X.shape[1]),
+        "environment": _collect_environment_metadata(),
         "evaluation": evaluation_metrics,
     }
 
@@ -192,19 +235,7 @@ def train_model(
 
     logger.info(f"Artefatos salvos em: {output_path}")
 
-    if push_to_hub:
-        hf_token = token or os.getenv("HF_TOKEN")
-
-        if not hf_token:
-            raise ValueError(
-                "O parâmetro 'push_to_hub' é True, mas nenhum token do Hugging Face foi encontrado em 'token' ou na variável de ambiente 'HF_TOKEN'."
-            )
-
-        if not repo_id:
-            raise ValueError(
-                "O parâmetro 'repo_id' deve ser informado para publicar no Hugging Face Hub."
-            )
-
+    if push_to_hub and repo_id and hf_token:
         logger.info(f"Enviando artefatos para o Hugging Face Hub (Repo: {repo_id})...")
 
         api = HfApi()
@@ -217,6 +248,7 @@ def train_model(
             repo_id=repo_id,
             repo_type="model",
             token=hf_token,
+            allow_patterns=["model.joblib", "metrics.json"],
         )
 
         logger.info("Upload para o Hugging Face Hub concluído com sucesso!")
