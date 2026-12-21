@@ -9,9 +9,17 @@ from src.main import app, lifespan
 
 
 def test_app_metadata():
-    """Valida título, versão e inclusão dos roteadores na aplicação FastAPI."""
+    """Valida título, versão sincronizada com pyproject.toml e roteadores na aplicação FastAPI."""
+    import tomllib
+    from pathlib import Path
+
+    pyproject = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
+    )
     assert app.title == "API de Geocodificação em Cache"
-    assert app.version == "1.1.0"
+    assert app.version == pyproject["project"]["version"]
     route_paths = list(app.openapi()["paths"].keys())
     assert "/health" in route_paths
     assert "/geocoding/search" in route_paths
