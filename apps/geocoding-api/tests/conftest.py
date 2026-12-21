@@ -9,6 +9,15 @@ from fastapi.testclient import TestClient
 
 from src.dependencies import get_db, get_http_client
 from src.main import app
+from src.rate_limiter import limiter
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Limpa o armazenamento em memória do SlowAPI antes de cada teste."""
+    limiter._storage.reset()
+    yield
+    limiter._storage.reset()
 
 
 @pytest.fixture(autouse=True)
