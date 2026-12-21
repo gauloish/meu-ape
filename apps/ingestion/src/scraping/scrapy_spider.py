@@ -129,7 +129,8 @@ class ZapListingSpider(scrapy.Spider):
         price_max: int | None = meta["price_max"]
         page: int = meta["page"]
         partition_key: str = meta["partition_key"]
-        label = search_path.split("/")[-1]
+        parts = [p for p in search_path.strip("/").split("/") if p]
+        label = parts[1] if len(parts) >= 2 else parts[-1]
 
         if response.status in (403, 429):
             diagnostics = inspect_html_structure(response.text)

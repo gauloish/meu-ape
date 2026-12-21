@@ -144,7 +144,8 @@ async def scrape_partition(
         max_pages: Upper limit of pages to scrape per partition.
         known_urls: Set of normalised listing URLs already in the database.
     """
-    label = search_path.split("/")[-1]
+    parts = [p for p in search_path.strip("/").split("/") if p]
+    label = parts[1] if len(parts) >= 2 else parts[-1]
     partition_key = make_partition_key(search_path, price_min, price_max)
 
     if store.is_partition_completed(partition_key):
@@ -161,6 +162,14 @@ async def scrape_partition(
         listings = extract_listings_from_html(html)
 
         if not listings:
+            if client.is_blocked:
+                logger.warning(
+                    "[%s] Página %d bloqueada (HTTP %s) — partição mantida pendente para retomada.",
+                    label,
+                    page,
+                    client.last_status_code,
+                )
+                break
             async with lock:
                 store.record_progress(partition_key, page, completed=True)
             break

@@ -1,11 +1,5 @@
-"""Synchronous Zap Imóveis scraper orchestration module.
+"""Orquestrador síncrono multi-thread para coleta de anúncios com retomada por partição."""
 
-Orchestrates multi-threaded pagination and partitioning over property categories and
-price ranges, delegating HTTP fetching to SyncHttpClient, item parsing to zap_parser,
-and checkpointing/resumption to CheckpointStore.
-"""
-
-import json
 import logging
 import random
 import threading
@@ -13,12 +7,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from bs4 import BeautifulSoup
 from tqdm import tqdm
 
 from src.data.checkpoint import CheckpointStore
 from src.scraping.config import (
-    BASE_URL,
     DEFAULT_BUSINESS_TYPE,
     DEFAULT_CITY_SLUG,
     DEFAULT_OUTPUT_FILENAME,
@@ -27,62 +19,13 @@ from src.scraping.config import (
     PROPERTY_CATEGORIES,
 )
 from src.scraping.http_client import SyncHttpClient
-from src.scraping.zap_parser import parse_item
+from src.scraping.zap_scraper_async import (
+    build_search_url,
+    extract_listings_from_html,
+    make_partition_key,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def build_search_url(
-    path: str,
-    page: int,
-    price_min: int | None,
-    price_max: int | None,
-) -> str:
-    """Build a search URL formatted for Zap Imóveis pagination and price filtering.
-
-    Args:
-        path: Category and location search path segment.
-        page: Target page number.
-        price_min: Minimum price bound filter.
-        price_max: Maximum price bound filter.
-
-    Returns:
-        Formatted target URL string.
-    """
-    params = [f"pagina={page}"]
-    if price_min is not None:
-        params.append(f"preco-de={price_min}")
-    if price_max is not None:
-        params.append(f"preco-ate={price_max}")
-    return f"{BASE_URL}/{path.strip('/')}/?{'&'.join(params)}"
-
-
-def extract_listings_from_html(html: str) -> list[dict]:
-    """Parse JSON-LD script elements from raw HTML response body.
-
-    Args:
-        html: Raw HTML content string.
-
-    Returns:
-        List of parsed listing dictionaries.
-    """
-    if not html:
-        return []
-    soup = BeautifulSoup(html, "html.parser")
-    listings = []
-    for script in soup.find_all("script", type="application/ld+json"):
-        if not script.string:
-            continue
-        try:
-            data = json.loads(script.string)
-            if isinstance(data, dict) and data.get("@type") == "ItemList":
-                for element in data.get("itemListElement", []):
-                    raw_item = element.get("item")
-                    if raw_item and isinstance(raw_item, dict):
-                        listings.append(parse_item(raw_item))
-        except Exception:  # noqa: BLE001, S110
-            pass
-    return listings
 
 
 def scrape_partition(
@@ -94,19 +37,21 @@ def scrape_partition(
     price_max: int | None,
     delay_range: tuple[float, float] = (3.0, 6.0),
 ) -> None:
-    """Iterate over pagination for a single category and price range partition.
+    """Itera sobre a paginação de uma partição de categoria e faixa de preço.
 
     Args:
-        client: Synchronous HTTP client instance.
-        store: Thread-safe checkpoint persistence store.
-        lock: Threading lock for synchronizing store updates.
-        search_path: URL path for the category and city.
-        price_min: Lower price bound.
-        price_max: Upper price bound.
-        delay_range: Tuple of minimum and maximum delay in seconds between requests.
+        client (SyncHttpClient): Cliente HTTP síncrono thread-safe.
+        store (CheckpointStore): Armazenamento incremental com controle de retomada.
+        lock (threading.Lock): Lock para sincronizar escrita em ``store``.
+        search_path (str): Caminho de busca (transação/categoria/cidade).
+        price_min (int | None): Limite inferior de preço.
+        price_max (int | None): Limite superior de preço.
+        delay_range (tuple[float, float], optional): Intervalo de espera entre páginas em segundos.
+            Padrão é ``(3.0, 6.0)``.
     """
-    label = search_path.split("/")[-1]
-    partition_key = f"{search_path.strip('/')}:{price_min}:{price_max}"
+    parts = [p for p in search_path.strip("/").split("/") if p]
+    label = parts[1] if len(parts) >= 2 else parts[-1]
+    partition_key = make_partition_key(search_path, price_min, price_max)
 
     with lock:
         if store.is_partition_completed(partition_key):
@@ -119,6 +64,14 @@ def scrape_partition(
         listings = extract_listings_from_html(html)
 
         if not listings:
+            if client.is_blocked:
+                logger.warning(
+                    "[%s] Página %d bloqueada (HTTP %s) — partição mantida pendente para retomada.",
+                    label,
+                    page,
+                    client.last_status_code,
+                )
+                break
             with lock:
                 store.record_progress(partition_key, page, completed=True)
             break

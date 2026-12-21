@@ -184,6 +184,29 @@ def test_scrape_partition_resumes_from_recorded_page(workdir: Path, monkeypatch)
     assert store.is_partition_completed(pkey)
 
 
+def test_scrape_partition_does_not_complete_when_blocked(workdir: Path, monkeypatch):
+    """Garante que partições bloqueadas (HTTP 403/429) não são marcadas como concluídas."""
+    monkeypatch.setattr(zap_scraper_async.asyncio, "sleep", _no_sleep)
+    client = FakeAsyncClient({})
+    client.last_status_code = 403
+    store = CheckpointStore(output_path=workdir / "out.csv", buffer_size=100)
+    pkey = make_partition_key("venda/casas/go+goiania", None, None)
+
+    asyncio.run(
+        scrape_partition(
+            client,
+            store,
+            asyncio.Lock(),
+            "venda/casas/go+goiania",
+            None,
+            None,
+            max_pages=5,
+        )
+    )
+
+    assert not store.is_partition_completed(pkey)
+
+
 def test_scrape_partition_respects_max_pages(workdir: Path, monkeypatch):
     """Valida o limite de páginas por partição."""
     monkeypatch.setattr(zap_scraper_async.asyncio, "sleep", _no_sleep)
