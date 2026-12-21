@@ -93,3 +93,18 @@ def test_missing_input_returns_output_path_without_writing(tmp_path: Path):
 
     assert result == output
     assert not output.exists()
+
+
+def test_incomplete_records_missing_area_and_price_do_not_collide(tmp_path: Path):
+    """Garante que imóveis distintos sem área e sem preço não colidem na assinatura física."""
+    raw = _write_csv(
+        tmp_path / "incomplete.csv",
+        [
+            make_record("101", area_m2=None, preco=None, rua="Rua A"),
+            make_record("102", area_m2=None, preco=None, rua="Rua A"),
+        ],
+    )
+
+    df = pd.read_csv(deduplicate_dataset(raw, tmp_path / "dedup_incomplete.csv"))
+
+    assert sorted(df["id"].tolist()) == [101, 102]

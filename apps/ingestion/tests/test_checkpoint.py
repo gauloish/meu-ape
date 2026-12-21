@@ -124,3 +124,22 @@ def test_creates_parent_directory(tmp_path: Path):
     output = tmp_path / "data" / "raw" / "out.csv"
     CheckpointStore(output_path=output)
     assert output.parent.is_dir()
+
+
+def test_flush_sync_preserves_fixed_column_schema_across_flushes(tmp_path: Path):
+    """Garante que flushes subsequentes com chaves reordenadas ou extras preservam o schema CSV."""
+    output = tmp_path / "schema.csv"
+    store = CheckpointStore(output_path=output, buffer_size=10)
+
+    store.add_many([{"id": "1", "preco": 100.0, "bairro": "Bueno"}])
+    store.flush_sync()
+
+    # Segundo flush com chaves em ordem diferente, campo ausente e campo extra
+    store.add_many([{"bairro": "Oeste", "id": "2", "campo_extra": "ignorado"}])
+    store.flush_sync()
+
+    df = pd.read_csv(output)
+    assert list(df.columns) == ["id", "preco", "bairro"]
+    assert df["id"].tolist() == [1, 2]
+    assert df["bairro"].tolist() == ["Bueno", "Oeste"]
+    assert pd.isna(df["preco"].iloc[1])

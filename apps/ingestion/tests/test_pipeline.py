@@ -153,3 +153,56 @@ def test_load_csv_inserts_in_chunks(tmp_path: Path, patched_db):
 def test_load_csv_missing_file(tmp_path: Path, patched_db):
     """Valida que um arquivo inexistente não gera exceção."""
     load_csv.load_csv_to_db(tmp_path / "inexistente.csv")
+
+
+def test_daily_pipeline_fallback_does_not_regress_existing_db_prices(
+    workdir: Path, patched_db, monkeypatch
+):
+    """Regressão: fallback estático não deve sobrescrever preços já corrigidos no banco."""
+    with patched_db() as session:
+        ListingRepository(session).add_many(
+            [make_record("2900855395", preco=1050000.0)], source="fipezap_index"
+        )
+
+    monkeypatch.setattr(daily_scrape, "scrape_full_async", _fake_scraper([], []))
+    fallback = workdir / "goiania_static.csv"
+    pd.DataFrame(
+        [
+            make_record("2900855395", preco=1000000.0),
+            make_record("2900855396", preco=700000.0, rua="Rua Nova"),
+        ]
+    ).to_csv(fallback, index=False)
+
+    daily_scrape.run_daily_pipeline(fallback_csv=fallback, apply_fipezap=True)
+
+    with patched_db() as session:
+        existing = session.get(Listing, "2900855395")
+        added = session.get(Listing, "2900855396")
+        assert existing is not None
+        assert existing.preco == 1050000.0
+        assert added is not None
+        assert added.preco == 700000.0
+        history = ListingRepository(session).get_price_history("2900855395")
+        assert len(history) == 1
+
+
+def test_pipelines_publish_hf_snapshot_when_flag_enabled(
+    workdir: Path, patched_db, monkeypatch
+):
+    """Garante que publish_hf=True invoca publish_snapshot_to_hub em ambos os pipelines."""
+    published: list[str | None] = []
+    monkeypatch.setattr(
+        daily_scrape,
+        "publish_snapshot_to_hub",
+        lambda repo_id=None: published.append(repo_id),
+    )
+    monkeypatch.setattr(
+        daily_scrape, "scrape_full_async", _fake_scraper([make_record("1")], [])
+    )
+
+    daily_scrape.run_daily_pipeline(publish_hf=True, hf_repo_id="org/goiania-ds")
+    daily_scrape.run_fipezap_update(
+        custom_rate_pct=0.5, publish_hf=True, hf_repo_id="org/goiania-ds"
+    )
+
+    assert published == ["org/goiania-ds", "org/goiania-ds"]

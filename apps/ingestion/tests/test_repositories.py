@@ -166,3 +166,90 @@ def test_safe_converters():
     assert _safe_str(" Bueno ") == "Bueno"
     assert _safe_str("") is None
     assert _safe_str(np.nan) is None
+
+
+def test_add_many_records_history_when_only_condominio_changes(db_session: Session):
+    """Garante atualização e gravação de histórico quando apenas o condomínio é alterado."""
+    repo = ListingRepository(db_session)
+    repo.add_many([make_record("50", preco=600000.0, condominio=500.0)])
+
+    inserted = repo.add_many([make_record("50", preco=600000.0, condominio=650.0)])
+
+    assert inserted == 0
+    listing = db_session.get(Listing, "50")
+    assert listing is not None
+    assert listing.condominio == 650.0
+    history = repo.get_price_history("50")
+    assert len(history) == 2
+    assert [h.condominio for h in history] == [500.0, 650.0]
+
+
+def test_export_all_as_records_returns_23_canonical_fields(db_session: Session):
+    """Valida que export_all_as_records retorna todos os 23 campos com scraped_at em ISO."""
+    repo = ListingRepository(db_session)
+    repo.add_many([make_record("200"), make_record("100")])
+
+    records = repo.export_all_as_records()
+
+    assert [r["id"] for r in records] == ["100", "200"]
+    expected_keys = {
+        "id",
+        "titulo",
+        "tipo_imovel",
+        "url",
+        "preco",
+        "moeda",
+        "condominio",
+        "area_m2",
+        "quartos",
+        "banheiros",
+        "vagas",
+        "bairro",
+        "rua",
+        "cidade",
+        "estado",
+        "pais",
+        "aceita_pets",
+        "comodidades",
+        "fotos_urls",
+        "descricao_completa",
+        "data_publicacao",
+        "data_modificacao",
+        "scraped_at",
+    }
+    assert set(records[0].keys()) == expected_keys
+    assert isinstance(records[0]["scraped_at"], str)
+    datetime.fromisoformat(records[0]["scraped_at"])
+
+
+def test_repository_rolls_back_on_sqlalchemy_commit_error(
+    db_session: Session, monkeypatch
+):
+    """Garante chamada explícita a rollback() em caso de SQLAlchemyError no commit."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    repo = ListingRepository(db_session)
+    repo.add_many([make_record("1", preco=400000.0)])
+
+    rollbacks: list[bool] = []
+    original_rollback = db_session.rollback
+
+    def _spy_rollback():
+        rollbacks.append(True)
+        return original_rollback()
+
+    def _fail_commit():
+        raise SQLAlchemyError("falha simulada no commit")
+
+    monkeypatch.setattr(db_session, "rollback", _spy_rollback)
+    monkeypatch.setattr(db_session, "commit", _fail_commit)
+
+    import pytest
+
+    with pytest.raises(SQLAlchemyError):
+        repo.add_many([make_record("2", preco=500000.0)])
+    assert len(rollbacks) == 1
+
+    with pytest.raises(SQLAlchemyError):
+        repo.apply_price_index(factor=1.02)
+    assert len(rollbacks) == 2
