@@ -1,7 +1,7 @@
 [project]
 name = "geocoding-api"
 version = "0.1.0"
-description = "Add your description here"
+description = "Microsserviço FastAPI de geocodificação direta e reversa com Nominatim local e cache PostgreSQL"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
