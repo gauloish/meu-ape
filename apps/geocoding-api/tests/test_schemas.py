@@ -28,6 +28,7 @@ def test_geocoding_data_and_response_validation():
     resp = GeocodingResponse(source="cache", data=data)
 
     assert resp.source == "cache"
+    assert resp.data is not None
     assert resp.data.latitude == -16.69
     assert resp.data.place_id == "1010"
 

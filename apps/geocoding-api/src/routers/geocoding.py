@@ -1,10 +1,11 @@
+"""Roteador HTTP de geocodificação direta e reversa (unitária e em lote) com cache."""
+
 import asyncio
 import json
 from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from logging_config import config_logger
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,8 +31,6 @@ from src.schemas import (
 )
 from src.security import verify_api_key
 
-config_logger()
-
 router = APIRouter(
     prefix="/geocoding",
     tags=["Geocoding"],
@@ -47,17 +46,41 @@ router = APIRouter(
 @limiter.limit(get_rate_limit_default)
 async def search_address(
     request: Request,
-    address: Annotated[str, Query(description="Endereço completo para buscar")],
+    address: Annotated[
+        str, Query(min_length=1, description="Endereço completo para buscar")
+    ],
     db: Annotated[AsyncSession, Depends(get_db)],
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
 ) -> GeocodingResponse:
+    """Resolve coordenadas geográficas para um único endereço usando estratégia cache-first.
+
+    Args:
+        request (Request): Requisição HTTP FastAPI (usada pelo rate limiter).
+        address (str): Endereço textual não vazio a ser geocodificado.
+        db (AsyncSession): Sessão assíncrona do PostgreSQL.
+        client (httpx.AsyncClient): Cliente HTTP compartilhado para o Nominatim.
+
+    Returns:
+        GeocodingResponse: Coordenadas resolvidas com indicação da origem (cache ou nominatim).
+
+    Raises:
+        HTTPException: 422 se o endereço for vazio/em branco; 404 se não localizado;
+            502 se o servidor Nominatim falhar ou retornar erro HTTP.
+    """
+    cleaned_address = address.strip()
+    if not cleaned_address:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="O endereço informado não pode estar vazio.",
+        )
+
     repo = GeocodingRepository(db)
 
     # 1. Consulta o cache no PostgreSQL
     try:
-        cached_address = await repo.get(address)
+        cached_address = await repo.get(cleaned_address)
         if cached_address:
-            logger.info(f"Cache HIT para o endereço: '{address}'")
+            logger.info(f"Cache HIT para o endereço: '{cleaned_address}'")
             return GeocodingResponse(
                 source="cache",
                 data=GeocodingData(
@@ -69,14 +92,19 @@ async def search_address(
                 ),
             )
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Erro ao consultar o cache para '{address}': {e}")
+        logger.error(f"Erro ao consultar o cache para '{cleaned_address}': {e}")
 
     # 2. Cache MISS — Consulta o Nominatim
-    logger.info(f"Cache MISS. Buscando '{address}' no Nominatim...")
+    logger.info(f"Cache MISS. Buscando '{cleaned_address}' no Nominatim...")
     try:
         response = await client.get(
             f"{settings.nominatim_url}/search",
-            params={"q": address, "format": "json", "addressdetails": 1, "limit": 1},
+            params={
+                "q": cleaned_address,
+                "format": "json",
+                "addressdetails": 1,
+                "limit": 1,
+            },
         )
         response.raise_for_status()
         data = response.json()
@@ -95,7 +123,7 @@ async def search_address(
 
         # 3. Salva no cache com upsert
         new_cache = GeocodingCache(
-            address=address,
+            address=cleaned_address,
             latitude=lat_val,
             longitude=lon_val,
             formatted_address=formatted_addr,
@@ -104,7 +132,7 @@ async def search_address(
 
         try:
             await repo.add(new_cache, auto_commit=True)
-            logger.info(f"Novo endereço salvo no cache: '{address}'")
+            logger.info(f"Novo endereço salvo no cache: '{cleaned_address}'")
         except Exception as e:  # noqa: BLE001
             logger.error(f"Não foi possível salvar no cache: {e}")
 
@@ -119,12 +147,16 @@ async def search_address(
             ),
         )
 
-    except httpx.RequestError as exc:
-        logger.error(f"Erro de conexão com o Nominatim ao buscar '{address}': {exc}")
+    except HTTPException:
+        raise
+    except (httpx.RequestError, httpx.HTTPStatusError, ValueError, KeyError) as exc:
+        logger.error(
+            f"Erro de comunicação com o Nominatim ao buscar '{cleaned_address}': {exc}"
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Serviço de geocodificação indisponível.",
-        )
+        ) from exc
 
 
 @router.post(
@@ -139,36 +171,40 @@ async def batch_search_address(
     db: Annotated[AsyncSession, Depends(get_db)],
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
 ) -> BatchGeocodingResponse:
-    repo = GeocodingRepository(db)
-    final_results_map: dict[str, GeocodingResponse] = {}
-    addresses_to_fetch: list[str] = []
+    """Resolve coordenadas em lote com desduplicação normalizada, cache e concorrência limitada.
 
-    # Desduplica mantendo a ordem original
-    unique_addresses = list(dict.fromkeys(body.addresses))
+    Args:
+        request (Request): Requisição HTTP FastAPI.
+        body (BatchGeocodingRequest): Lista de 1 a 100 endereços.
+        db (AsyncSession): Sessão assíncrona do PostgreSQL.
+        client (httpx.AsyncClient): Cliente HTTP compartilhado para o Nominatim.
+
+    Returns:
+        BatchGeocodingResponse: Resultados na mesma ordem da lista enviada.
+    """
+    repo = GeocodingRepository(db)
+    resolved_by_norm: dict[str, tuple[str, GeocodingCache]] = {}
+    addresses_to_fetch: dict[str, str] = {}
+
+    # Desduplica pela forma normalizada para evitar consultas repetidas ao Nominatim
+    unique_by_norm: dict[str, str] = {}
+    for addr in body.addresses:
+        norm_key = normalize_address(addr)
+        if norm_key and norm_key not in unique_by_norm:
+            unique_by_norm[norm_key] = addr.strip()
 
     # 1. Consulta o cache em lote
     try:
-        cache_map = await repo.get_many(unique_addresses)
+        cache_map = await repo.get_many(unique_by_norm.values())
     except Exception as e:  # noqa: BLE001
         logger.error(f"Erro ao consultar lote no cache: {e}")
         cache_map = {}
 
-    for addr in unique_addresses:
-        norm_key = normalize_address(addr)
+    for norm_key, raw_addr in unique_by_norm.items():
         if norm_key in cache_map:
-            cached = cache_map[norm_key]
-            final_results_map[addr] = GeocodingResponse(
-                source="cache",
-                data=GeocodingData(
-                    place_id=cached.place_id,
-                    address=addr,
-                    latitude=cached.latitude,
-                    longitude=cached.longitude,
-                    formatted_address=cached.formatted_address,
-                ),
-            )
+            resolved_by_norm[norm_key] = ("cache", cache_map[norm_key])
         else:
-            addresses_to_fetch.append(addr)
+            addresses_to_fetch[norm_key] = raw_addr
 
     # 2. Busca endereços restantes concorrentemente no Nominatim
     if addresses_to_fetch:
@@ -178,7 +214,7 @@ async def batch_search_address(
         semaphore = asyncio.Semaphore(10)
         new_caches_to_save: list[GeocodingCache] = []
 
-        async def fetch_address(addr: str) -> tuple[str, dict | None]:
+        async def fetch_address(norm_key: str, addr: str) -> tuple[str, dict | None]:
             async with semaphore:
                 try:
                     res = await client.get(
@@ -193,42 +229,34 @@ async def batch_search_address(
                     res.raise_for_status()
                     data = res.json()
                     if data:
-                        return addr, data[0]
+                        return norm_key, data[0]
                 except Exception as e:  # noqa: BLE001
                     logger.error(f"Erro ao buscar endereço em lote '{addr}': {e}")
-                return addr, None
+                return norm_key, None
 
-        tasks = [fetch_address(addr) for addr in addresses_to_fetch]
+        tasks = [
+            fetch_address(norm_key, addr)
+            for norm_key, addr in addresses_to_fetch.items()
+        ]
         fetched_results = await asyncio.gather(*tasks)
 
-        for addr, result_data in fetched_results:
+        for norm_key, result_data in fetched_results:
             if result_data:
+                addr = addresses_to_fetch[norm_key]
                 lat_val = float(result_data["lat"])
                 lon_val = float(result_data["lon"])
                 place_id_str = str(result_data["place_id"])
                 formatted_addr = result_data.get("display_name", addr)
 
-                res_obj = GeocodingResponse(
-                    source="nominatim",
-                    data=GeocodingData(
-                        place_id=place_id_str,
-                        address=addr,
-                        latitude=lat_val,
-                        longitude=lon_val,
-                        formatted_address=formatted_addr,
-                    ),
+                cache_entry = GeocodingCache(
+                    address=norm_key,
+                    latitude=lat_val,
+                    longitude=lon_val,
+                    formatted_address=formatted_addr,
+                    place_id=place_id_str,
                 )
-                final_results_map[addr] = res_obj
-
-                new_caches_to_save.append(
-                    GeocodingCache(
-                        address=addr,
-                        latitude=lat_val,
-                        longitude=lon_val,
-                        formatted_address=formatted_addr,
-                        place_id=place_id_str,
-                    )
-                )
+                resolved_by_norm[norm_key] = ("nominatim", cache_entry)
+                new_caches_to_save.append(cache_entry)
 
         # 3. Salva novos resultados no cache de forma atômica/upsert
         if new_caches_to_save:
@@ -241,22 +269,25 @@ async def batch_search_address(
                 logger.error(f"Erro ao salvar lote de endereços no cache: {e}")
 
     # Reorganiza os resultados mantendo a ordem original da requisição (incluindo duplicados)
-    ordered_results = [
-        final_results_map.get(
-            addr,
-            GeocodingResponse(
-                source="error",
-                data=GeocodingData(
-                    place_id="",
-                    address=addr,
-                    latitude=0.0,
-                    longitude=0.0,
-                    formatted_address="Endereço não encontrado",
-                ),
-            ),
-        )
-        for addr in body.addresses
-    ]
+    ordered_results: list[GeocodingResponse] = []
+    for addr in body.addresses:
+        norm_key = normalize_address(addr)
+        if norm_key in resolved_by_norm:
+            source, cached = resolved_by_norm[norm_key]
+            ordered_results.append(
+                GeocodingResponse(
+                    source=source,
+                    data=GeocodingData(
+                        place_id=cached.place_id,
+                        address=addr,
+                        latitude=cached.latitude,
+                        longitude=cached.longitude,
+                        formatted_address=cached.formatted_address,
+                    ),
+                )
+            )
+        else:
+            ordered_results.append(GeocodingResponse(source="error", data=None))
 
     return BatchGeocodingResponse(results=ordered_results)
 
@@ -274,6 +305,21 @@ async def reverse_geocode(
     db: Annotated[AsyncSession, Depends(get_db)],
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
 ) -> ReverseGeocodingResponse:
+    """Resolve o endereço correspondente a um par de coordenadas geográficas.
+
+    Args:
+        request (Request): Requisição HTTP FastAPI.
+        lat (float): Latitude entre -90.0 e 90.0.
+        lon (float): Longitude entre -180.0 e 180.0.
+        db (AsyncSession): Sessão assíncrona do PostgreSQL.
+        client (httpx.AsyncClient): Cliente HTTP compartilhado para o Nominatim.
+
+    Returns:
+        ReverseGeocodingResponse: Endereço resolvido com indicação da origem.
+
+    Raises:
+        HTTPException: 404 se nenhum endereço for localizado; 502 em falha do Nominatim.
+    """
     logger.info(f"Reverse geocoding requisitado para Lat: {lat}, Lon: {lon}")
     rev_repo = ReverseGeocodingRepository(db)
 
@@ -319,12 +365,14 @@ async def reverse_geocode(
 
         return ReverseGeocodingResponse(source="nominatim", data=data)
 
-    except httpx.RequestError as exc:
-        logger.error(f"Erro de conexão com o Nominatim no reverse geocoding: {exc}")
+    except HTTPException:
+        raise
+    except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+        logger.error(f"Erro de comunicação com o Nominatim no reverse geocoding: {exc}")
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Serviço de geocodificação indisponível.",
-        )
+        ) from exc
 
 
 @router.post(
@@ -339,12 +387,23 @@ async def batch_reverse_geocode(
     db: Annotated[AsyncSession, Depends(get_db)],
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
 ) -> BatchReverseGeocodingResponse:
+    """Resolve endereços em lote para múltiplas coordenadas com desduplicação e cache.
+
+    Args:
+        request (Request): Requisição HTTP FastAPI.
+        body (BatchReverseGeocodingRequest): Lista de 1 a 100 pares de coordenadas.
+        db (AsyncSession): Sessão assíncrona do PostgreSQL.
+        client (httpx.AsyncClient): Cliente HTTP compartilhado para o Nominatim.
+
+    Returns:
+        BatchReverseGeocodingResponse: Resultados na ordem original das coordenadas.
+    """
     if not body.coordinates:
         return BatchReverseGeocodingResponse(results=[])
 
     rev_repo = ReverseGeocodingRepository(db)
-    final_results_map: dict[str, ReverseGeocodingResult] = {}
-    coords_to_fetch: list[CoordinateRequest] = []
+    resolved_by_key: dict[str, tuple[str, dict | None]] = {}
+    coords_to_fetch: dict[str, CoordinateRequest] = {}
 
     coord_tuples = [(c.latitude, c.longitude) for c in body.coordinates]
 
@@ -358,26 +417,22 @@ async def batch_reverse_geocode(
     for coord in body.coordinates:
         key = ReverseGeocodingCache.make_key(coord.latitude, coord.longitude)
         if key in cache_map:
-            cached_rec = cache_map[key]
-            final_results_map[key] = ReverseGeocodingResult(
-                query=coord,
-                source="cache",
-                data=cached_rec.get_data(),
-            )
-        else:
-            coords_to_fetch.append(coord)
+            resolved_by_key[key] = ("cache", cache_map[key].get_data())
+        elif key not in coords_to_fetch:
+            coords_to_fetch[key] = coord
 
-    # 2. Busca coordenadas faltantes no Nominatim de forma concorrente
+    # 2. Busca coordenadas faltantes únicas no Nominatim de forma concorrente
     if coords_to_fetch:
         logger.info(
-            f"Processando {len(coords_to_fetch)} coordenadas em lote no Nominatim..."
+            f"Processando {len(coords_to_fetch)} coordenadas únicas em lote no Nominatim..."
         )
         semaphore = asyncio.Semaphore(10)
         new_caches_to_save: list[ReverseGeocodingCache] = []
 
         async def fetch_reverse(
+            key: str,
             c: CoordinateRequest,
-        ) -> tuple[CoordinateRequest, dict | None]:
+        ) -> tuple[str, CoordinateRequest, dict | None]:
             async with semaphore:
                 try:
                     res = await client.get(
@@ -391,26 +446,19 @@ async def batch_reverse_geocode(
                     res.raise_for_status()
                     data = res.json()
                     if "error" not in data:
-                        return c, data
+                        return key, c, data
                 except Exception as e:  # noqa: BLE001
                     logger.error(
                         f"Erro ao buscar reverse para ({c.latitude}, {c.longitude}): {e}"
                     )
-                return c, None
+                return key, c, None
 
-        tasks = [fetch_reverse(c) for c in coords_to_fetch]
+        tasks = [fetch_reverse(key, c) for key, c in coords_to_fetch.items()]
         fetched_results = await asyncio.gather(*tasks)
 
-        for coord_req, result_data in fetched_results:
-            key = ReverseGeocodingCache.make_key(
-                coord_req.latitude, coord_req.longitude
-            )
+        for key, coord_req, result_data in fetched_results:
             if result_data:
-                final_results_map[key] = ReverseGeocodingResult(
-                    query=coord_req,
-                    source="nominatim",
-                    data=result_data,
-                )
+                resolved_by_key[key] = ("nominatim", result_data)
                 new_caches_to_save.append(
                     ReverseGeocodingCache(
                         coord_key=key,
@@ -420,11 +468,7 @@ async def batch_reverse_geocode(
                     )
                 )
             else:
-                final_results_map[key] = ReverseGeocodingResult(
-                    query=coord_req,
-                    source="error",
-                    data=None,
-                )
+                resolved_by_key[key] = ("error", None)
 
         # 3. Salva no cache os novos itens
         if new_caches_to_save:
@@ -438,9 +482,16 @@ async def batch_reverse_geocode(
 
     # Reorganiza os resultados na ordem original das requisições
     ordered_results = [
-        final_results_map.get(
-            ReverseGeocodingCache.make_key(c.latitude, c.longitude),
-            ReverseGeocodingResult(query=c, source="error", data=None),
+        ReverseGeocodingResult(
+            query=c,
+            source=resolved_by_key.get(
+                ReverseGeocodingCache.make_key(c.latitude, c.longitude),
+                ("error", None),
+            )[0],
+            data=resolved_by_key.get(
+                ReverseGeocodingCache.make_key(c.latitude, c.longitude),
+                ("error", None),
+            )[1],
         )
         for c in body.coordinates
     ]

@@ -123,6 +123,26 @@ def test_search_address_nominatim_request_error(
     assert "indisponível" in response.json()["detail"]
 
 
+def test_search_address_nominatim_http_status_error(
+    client: TestClient, mock_db_session: AsyncMock, mock_http_client: AsyncMock
+):
+    """Valida HTTP 502 quando o Nominatim retorna erro HTTP 5xx."""
+    mock_db_session.get.return_value = None
+    req = httpx.Request("GET", "http://nominatim_server:8080/search")
+    resp = httpx.Response(503, request=req)
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.side_effect = httpx.HTTPStatusError(
+        "Service Unavailable", request=req, response=resp
+    )
+    mock_http_client.get.return_value = mock_resp
+
+    response = client.get(
+        "/geocoding/search?address=Avenida+85", headers=AUTH_HEADERS_APP
+    )
+    assert response.status_code == 502
+    assert "indisponível" in response.json()["detail"]
+
+
 # ==============================================================================
 # POST /geocoding/search/batch Tests
 # ==============================================================================
@@ -183,6 +203,7 @@ def test_batch_search_address_nominatim_error_handling(
     data = response.json()
     assert len(data["results"]) == 1
     assert data["results"][0]["source"] == "error"
+    assert data["results"][0]["data"] is None
 
 
 # ==============================================================================

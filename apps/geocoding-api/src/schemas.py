@@ -1,9 +1,13 @@
+"""Modelos Pydantic v2 para validação e serialização dos endpoints da Geocoding API."""
+
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class GeocodingData(BaseModel):
+    """Dados geográficos normalizados retornados para um endereço localizado."""
+
     model_config = ConfigDict(from_attributes=True)
 
     place_id: str = Field(..., description="ID único do local no Nominatim")
@@ -16,15 +20,22 @@ class GeocodingData(BaseModel):
 
 
 class GeocodingResponse(BaseModel):
+    """Resposta para uma consulta de geocodificação direta."""
+
     model_config = ConfigDict(from_attributes=True)
 
     source: str = Field(
-        ..., description="Origem do dado: 'cache' (banco) ou 'nominatim' (API externa)"
+        ...,
+        description="Origem do dado: 'cache', 'nominatim' ou 'error'",
     )
-    data: GeocodingData
+    data: GeocodingData | None = Field(
+        default=None, description="Dados geográficos resolvidos ou nulo em caso de erro"
+    )
 
 
 class HealthResponse(BaseModel):
+    """Diagnóstico operacional da API e de suas dependências."""
+
     model_config = ConfigDict(from_attributes=True)
 
     status: str = Field(
@@ -38,6 +49,8 @@ class HealthResponse(BaseModel):
 
 
 class BatchGeocodingRequest(BaseModel):
+    """Corpo de requisição para geocodificação direta em lote."""
+
     model_config = ConfigDict(from_attributes=True)
 
     addresses: list[str] = Field(
@@ -49,6 +62,8 @@ class BatchGeocodingRequest(BaseModel):
 
 
 class BatchGeocodingResponse(BaseModel):
+    """Resposta ordenada da geocodificação direta em lote."""
+
     model_config = ConfigDict(from_attributes=True)
 
     results: list[GeocodingResponse] = Field(
@@ -57,6 +72,8 @@ class BatchGeocodingResponse(BaseModel):
 
 
 class CoordinateRequest(BaseModel):
+    """Par de coordenadas geográficas validado para geocodificação reversa."""
+
     model_config = ConfigDict(from_attributes=True)
 
     latitude: float = Field(..., description="Latitude", ge=-90.0, le=90.0)
@@ -64,6 +81,8 @@ class CoordinateRequest(BaseModel):
 
 
 class ReverseGeocodingResponse(BaseModel):
+    """Resposta de geocodificação reversa individual."""
+
     model_config = ConfigDict(from_attributes=True)
 
     source: str = Field(..., description="Origem do dado ('cache' ou 'nominatim')")
@@ -73,6 +92,8 @@ class ReverseGeocodingResponse(BaseModel):
 
 
 class BatchReverseGeocodingRequest(BaseModel):
+    """Corpo de requisição para geocodificação reversa em lote."""
+
     model_config = ConfigDict(from_attributes=True)
 
     coordinates: list[CoordinateRequest] = Field(
@@ -84,6 +105,8 @@ class BatchReverseGeocodingRequest(BaseModel):
 
 
 class ReverseGeocodingResult(BaseModel):
+    """Item individual da resposta de geocodificação reversa em lote."""
+
     model_config = ConfigDict(from_attributes=True)
 
     query: CoordinateRequest = Field(..., description="Coordenada original consultada")
@@ -94,6 +117,8 @@ class ReverseGeocodingResult(BaseModel):
 
 
 class BatchReverseGeocodingResponse(BaseModel):
+    """Resposta ordenada da geocodificação reversa em lote."""
+
     model_config = ConfigDict(from_attributes=True)
 
     results: list[ReverseGeocodingResult] = Field(
