@@ -1,22 +1,18 @@
 """Ponto de entrada principal do ml-worker para orquestração de treinamento e avaliação."""
 
 import argparse
-import sys
-from pathlib import Path
+import os
 
-# Adiciona o diretório 'src' ao sys.path para garantir importações relativas
-src_dir = str(Path(__file__).parent.resolve())
-if src_dir not in sys.path:
-    sys.path.insert(0, src_dir)
-
-from evaluation.evaluate import evaluate_pipeline
+from dotenv import load_dotenv
 from logging_config import config_logger
 from loguru import logger
 from ml_core.pipelines import get_feature_groups
-from optimization.optimize import optimize_hyperparameters
-from training.train import load_data, prepare_data, train_model
 
-config_logger()
+from src.evaluation.evaluate import evaluate_pipeline
+from src.optimization.optimize import optimize_hyperparameters
+from src.training.train import load_data, prepare_data, train_model
+
+load_dotenv()
 
 
 def main() -> None:
@@ -27,6 +23,8 @@ def main() -> None:
     - evaluate: Avaliação de desempenho por Validação Cruzada Aninhada (Nested CV).
     - optimize: Otimização de hiperparâmetros com Optuna no dataset completo.
     """
+    config_logger(level=os.getenv("LOG_LEVEL", "INFO"))
+
     parser = argparse.ArgumentParser(
         description="ML Worker - Treinamento e Avaliação do Modelo de Imóveis"
     )
@@ -39,19 +37,19 @@ def main() -> None:
     parser.add_argument(
         "--dataset-source",
         type=str,
-        default="user/dataset_repo_name",
+        default=os.getenv("DATASET_SOURCE", "user/dataset_repo_name"),
         help="Nome do dataset no HF Hub ou caminho para arquivo Parquet/CSV local.",
     )
     parser.add_argument(
         "--n-trials",
         type=int,
-        default=20,
+        default=int(os.getenv("N_TRIALS", "20")),
         help="Número de trials para o Optuna.",
     )
     parser.add_argument(
         "--k-folds",
         type=int,
-        default=5,
+        default=int(os.getenv("K_FOLDS", "5")),
         help="Número de folds para Validação Cruzada.",
     )
     parser.add_argument(
@@ -62,11 +60,12 @@ def main() -> None:
     parser.add_argument(
         "--repo-id",
         type=str,
-        default=None,
+        default=os.getenv("REPO_ID") or None,
         help="ID do repositório no HF Hub para envio do modelo (ex: 'usuario/meu-ape-model').",
     )
 
     args = parser.parse_args()
+    hf_token = os.getenv("HF_TOKEN") or None
 
     if args.mode == "train":
         logger.info("Modo TREINAMENTO selecionado.")
@@ -80,7 +79,7 @@ def main() -> None:
 
     elif args.mode == "evaluate":
         logger.info("Modo AVALIAÇÃO (Nested CV) selecionado.")
-        df_raw = load_data(args.dataset_source)
+        df_raw = load_data(args.dataset_source, token=hf_token)
         X, y = prepare_data(df_raw)
         feature_groups = get_feature_groups(X)
         results = evaluate_pipeline(
@@ -95,7 +94,7 @@ def main() -> None:
 
     elif args.mode == "optimize":
         logger.info("Modo OTIMIZAÇÃO selecionado.")
-        df_raw = load_data(args.dataset_source)
+        df_raw = load_data(args.dataset_source, token=hf_token)
         X, y = prepare_data(df_raw)
         feature_groups = get_feature_groups(X)
         best_params, best_score = optimize_hyperparameters(

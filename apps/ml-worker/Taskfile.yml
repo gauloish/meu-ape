@@ -25,7 +25,7 @@ tasks:
       - docker compose down
 
   clean:
-    desc: "Derruba a stack, apaga os volumes de dados (banco/nominatim) e imagens locais"
+    desc: "Derruba a stack, apaga volumes e imagens locais do worker"
     cmds:
       - docker compose down -v --rmi local --remove-orphans
 
@@ -46,7 +46,7 @@ tasks:
       - docker compose ps
 
   shell:
-    desc: "Abre um terminal interativo bash no contêiner da API"
+    desc: "Abre um terminal interativo bash no contêiner do worker"
     cmds:
       - docker compose exec ml_worker bash
 
