@@ -76,8 +76,15 @@ class RatioTransformer(TransformerMixin, BaseEstimator):
         for num_col, den_col in self.pairs:
             feature_name = f"{num_col}{self.sep}{den_col}"
 
-            denominator = X_out[den_col].replace(0, np.nan)
-            ratio = X_out[num_col] / denominator
+            numerator = pd.to_numeric(X_out[num_col], errors="coerce").astype(
+                np.float64
+            )
+            denominator = (
+                pd.to_numeric(X_out[den_col], errors="coerce")
+                .astype(np.float64)
+                .replace(0.0, np.nan)
+            )
+            ratio = numerator / denominator
 
             X_out[feature_name] = ratio.replace([np.inf, -np.inf], np.nan)
 

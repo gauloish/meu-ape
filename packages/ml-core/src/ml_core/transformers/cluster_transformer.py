@@ -43,11 +43,11 @@ class ClusterTransformer(TransformerMixin, BaseEstimator):
         """Inicializa o transformador de cluster espacial.
 
         Args:
-            n_clusters (int): Número de clusters espaciais. Padrão: 5.
-            random_state (int): Semente de aleatoriedade. Padrão: 42.
-            lat_feature (str): Nome da coluna de latitude. Padrão: 'latitude'.
-            lon_feature (str): Nome da coluna de longitude. Padrão: 'longitude'.
-            feature (str): Nome da coluna resultante. Padrão: 'cluster'.
+            n_clusters (int, optional): Número de clusters espaciais. Padrão é 8.
+            random_state (int, optional): Semente de aleatoriedade. Padrão é 42.
+            lat_feature (str, optional): Nome da coluna de latitude. Padrão é 'latitude'.
+            lon_feature (str, optional): Nome da coluna de longitude. Padrão é 'longitude'.
+            feature (str, optional): Nome da coluna resultante. Padrão é 'cluster'.
         """
         self.n_clusters: int = n_clusters
         self.random_state: int = random_state
@@ -113,11 +113,11 @@ class ClusterTransformer(TransformerMixin, BaseEstimator):
         coords = X_out[[self.lat_feature, self.lon_feature]].to_numpy(dtype=np.float64)
         valid_mask = ~np.isnan(coords).any(axis=1)
 
-        X_out[self.feature] = np.nan
+        X_out[self.feature] = pd.Series(np.nan, index=X_out.index, dtype="object")
 
         if valid_mask.any():
             preds = self.kmeans_.predict(coords[valid_mask])
-            X_out.loc[valid_mask, self.feature] = preds
+            X_out.loc[valid_mask, self.feature] = [f"cluster_{int(p)}" for p in preds]
 
         return X_out
 

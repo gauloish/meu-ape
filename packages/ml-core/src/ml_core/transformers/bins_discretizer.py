@@ -100,11 +100,7 @@ class BinsDiscretizer(TransformerMixin, BaseEstimator):
                 f"{self.__class__.__name__} espera um pandas.DataFrame, mas recebeu {type(X).__name__}."
             )
 
-        missing: list[str] = []
-
-        for info in self.bins_info:
-            if info[0] not in X.columns:
-                missing.append(info[0])
+        missing = [info[0] for info in self.bins_info if info[0] not in X.columns]
 
         if missing:
             raise ValueError(
