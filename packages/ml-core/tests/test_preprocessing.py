@@ -133,11 +133,11 @@ def test_feature_extractor_amenities_pattern():
     """Valida o escape de caracteres especiais no padrão regex de comodidades."""
     extractor = FeatureExtractor()
     pattern = extractor._get_amenities_pattern(["Piscina (Aquecida)", "Wi-Fi+"])
-    assert r"Piscina\ \(Aquecida\)|Wi\-Fi\+" == pattern
+    assert pattern == r"Piscina\ \(Aquecida\)|Wi\-Fi\+"
 
 
 def test_feature_extractor_amenities():
-    """Testa a extração de comodidades a partir de texto."""
+    """Testa a extração de comodidades a partir de texto e parsing seguro de aceita_pets."""
     extractor = FeatureExtractor()
     df = pd.DataFrame(
         {
@@ -145,8 +145,9 @@ def test_feature_extractor_amenities():
                 "Pool, Gym, Barbecue Grill",
                 "Playground, Coworking",
                 None,
+                None,
             ],
-            "aceita_pets": [True, False, None],
+            "aceita_pets": [True, "False", "True", None],
         }
     )
     result = extractor._extract_amenities_features(df)
@@ -156,10 +157,24 @@ def test_feature_extractor_amenities():
     assert bool(result["espaco_gourmet"].iloc[0]) is True
     assert bool(result["piscina"].iloc[1]) is False
     assert bool(result["pets"].iloc[0]) is True
+    assert bool(result["pets"].iloc[1]) is False
+    assert bool(result["pets"].iloc[2]) is True
+    assert bool(result["pets"].iloc[3]) is False
 
     # Colunas originais devem ser removidas
     assert "comodidades" not in result.columns
     assert "aceita_pets" not in result.columns
+
+
+def test_feature_extractor_real_state_classes_empty_dataframe():
+    """Garante que DataFrame vazio não dispara KeyError ao refinar tipo_imovel."""
+    extractor = FeatureExtractor()
+    df_empty = pd.DataFrame(
+        {"tipo_imovel": pd.Series(dtype="object"), "titulo": pd.Series(dtype="object")}
+    )
+    result = extractor._extract_real_state_classes(df_empty)
+    assert result.empty
+    assert "titulo" not in result.columns
 
 
 def test_feature_extractor_real_state_classes_refinement():
@@ -203,7 +218,7 @@ def test_feature_extractor_call():
 
 
 def test_geocoding_enricher_address_feature():
-    """Testa concatenação de rua e bairro em campo de endereço unificado."""
+    """Testa concatenação de rua e bairro com sufixo de cidade no campo de endereço."""
     enricher = GeocodingEnricher(client=MagicMock())
     df = pd.DataFrame(
         {
@@ -212,9 +227,9 @@ def test_geocoding_enricher_address_feature():
         }
     )
     result = enricher._get_address_feature(df)
-    assert result["endereco"].iloc[0] == "Avenida 85, Setor Marista"
-    assert result["endereco"].iloc[1] == "Setor Sul"
-    assert result["endereco"].iloc[2] == "Rua T-63"
+    assert result["endereco"].iloc[0] == "Avenida 85, Setor Marista, Goiânia, GO"
+    assert result["endereco"].iloc[1] == "Setor Sul, Goiânia, GO"
+    assert result["endereco"].iloc[2] == "Rua T-63, Goiânia, GO"
 
 
 def test_geocoding_enricher_batch_integration_and_clipping():
@@ -226,7 +241,7 @@ def test_geocoding_enricher_batch_integration_and_clipping():
                 source="nominatim",
                 data=GeocodingData(
                     place_id="1",
-                    address="Avenida Anhanguera, Setor Central",
+                    address="Avenida Anhanguera, Setor Central, Goiânia, GO",
                     latitude=-16.67,  # Dentro de Goiânia
                     longitude=-49.25,  # Dentro de Goiânia
                     formatted_address="Avenida Anhanguera, Setor Central, Goiânia, GO",
@@ -236,7 +251,7 @@ def test_geocoding_enricher_batch_integration_and_clipping():
                 source="nominatim",
                 data=GeocodingData(
                     place_id="2",
-                    address="Avenida Paulista, Bela Vista",
+                    address="Avenida Paulista, Bela Vista, Goiânia, GO",
                     latitude=-23.55,  # Fora de Goiânia (São Paulo)
                     longitude=-46.63,
                     formatted_address="São Paulo, SP",
@@ -293,7 +308,7 @@ def test_data_preprocessor_end_to_end():
                 source="nominatim",
                 data=GeocodingData(
                     place_id="1",
-                    address="Rua T-55, Setor Bueno",
+                    address="Rua T-55, Setor Bueno, Goiânia, GO",
                     latitude=-16.70,
                     longitude=-49.27,
                     formatted_address="Rua T-55, Setor Bueno, Goiânia, GO",

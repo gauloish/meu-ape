@@ -6,14 +6,11 @@ dos dados com geocodificação.
 
 import pandas as pd
 from geocoding_client import GeocodingClient
-from logging_config import config_logger
 from loguru import logger
 
 from ml_core.preprocessing.data_cleaning import DataCleaner
 from ml_core.preprocessing.feature_extraction import FeatureExtractor
 from ml_core.preprocessing.geocoding_enrichment import GeocodingEnricher
-
-config_logger()
 
 
 class DataPreprocessor:

@@ -7,33 +7,41 @@ para converter endereços em coordenadas de latitude e longitude de forma vetori
 import numpy as np
 import pandas as pd
 from geocoding_client import GeocodingClient
-from logging_config import config_logger
 from loguru import logger
 
-config_logger()
-
-# Limites geográficos padrão para o município de Goiânia - GO
-MIN_LATITUDE: float = -16.85
-MAX_LATITUDE: float = -16.55
-
-MIN_LONGITUDE: float = -49.45
-MAX_LONGITUDE: float = -49.15
+from ml_core.preprocessing.constants import (
+    MAX_LATITUDE,
+    MAX_LONGITUDE,
+    MIN_LATITUDE,
+    MIN_LONGITUDE,
+)
 
 
 class GeocodingEnricher:
     """Enriquece o DataFrame de imóveis com coordenadas geográficas de latitude e longitude.
 
-    Atributos:
+    Attributes:
         client (GeocodingClient): Instância do cliente HTTP da API de Geocodificação.
+        city_suffix (str | None): Sufixo geográfico opcional acrescentado aos endereços
+            quando ainda não contiverem referência à cidade.
     """
 
-    def __init__(self, client: GeocodingClient | None = None) -> None:
+    def __init__(
+        self,
+        client: GeocodingClient | None = None,
+        city_suffix: str | None = "Goiânia, GO",
+    ) -> None:
         """Inicializa o enriquecedor de dados geográficos.
 
         Args:
-            client (GeocodingClient | None): Instância customizada do cliente de geocodificação.
+            client (GeocodingClient | None, optional): Instância customizada do cliente de geocodificação.
+                Se omitido, cria um cliente gerenciado internamente. Padrão é None.
+            city_suffix (str | None, optional): Sufixo de cidade/estado adicionado a endereços
+                sem referência à cidade para reduzir ambiguidade. Padrão é ``"Goiânia, GO"``.
         """
+        self._owns_client: bool = client is None
         self.client: GeocodingClient = client or GeocodingClient()
+        self.city_suffix: str | None = city_suffix
 
     def _get_address_feature(self, df: pd.DataFrame) -> pd.DataFrame:
         """Combina as colunas `rua` e `bairro` em um campo de endereço completo.
@@ -42,10 +50,11 @@ class GeocodingEnricher:
             df (pd.DataFrame): DataFrame de entrada contendo `rua` e `bairro`.
 
         Returns:
-            pd.DataFrame: DataFrame atualizado com a coluna temporária `endereco`.
+            pd.DataFrame: Cópia do DataFrame atualizada com a coluna temporária `endereco`.
         """
         logger.info("Gerando coluna de endereço completo para geocodificação.")
 
+        df = df.copy()
         rua = (
             df["rua"].fillna("").astype(str).str.strip()
             if "rua" in df.columns
@@ -58,7 +67,19 @@ class GeocodingEnricher:
             else pd.Series("", index=df.index)
         )
 
-        df["endereco"] = (rua + ", " + bairro).str.strip(", ")
+        endereco = (rua + ", " + bairro).str.strip(", ")
+
+        if self.city_suffix:
+            city_token = self.city_suffix.split(",")[0].strip().lower()
+            has_city = endereco.str.lower().str.contains(
+                city_token, regex=False, na=False
+            )
+            non_empty = endereco != ""
+            endereco = endereco.where(
+                ~(non_empty & ~has_city), endereco + f", {self.city_suffix}"
+            )
+
+        df["endereco"] = endereco
 
         return df
 
@@ -95,6 +116,9 @@ class GeocodingEnricher:
 
             except Exception as err:  # noqa: BLE001
                 logger.error(f"Falha ao executar geocodificação em lote: {err}")
+            finally:
+                if self._owns_client and hasattr(self.client, "close_sync"):
+                    self.client.close_sync()
 
         df["latitude"] = df["endereco"].map(lat_map).astype(np.float64)
         df["longitude"] = df["endereco"].map(lon_map).astype(np.float64)

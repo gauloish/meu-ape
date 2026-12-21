@@ -1,6 +1,16 @@
+"""Constantes de domínio para limpeza, limites geográficos e extração de comodidades."""
+
+# ----- Limites Geográficos de Goiânia (GO) -----
+MIN_LATITUDE: float = -16.85
+MAX_LATITUDE: float = -16.55
+
+MIN_LONGITUDE: float = -49.45
+MAX_LONGITUDE: float = -49.15
+
 # ----- Unused Features -----
 UNUSED_FEATURES: list[str] = [
     "id",
+    "listing_id",
     "url",
     "moeda",
     "cidade",
@@ -8,6 +18,9 @@ UNUSED_FEATURES: list[str] = [
     "pais",
     "fotos_urls",
     "descricao_completa",
+    "data_publicacao",
+    "data_modificacao",
+    "scraped_at",
 ]
 
 # ===== Water / Pool =====

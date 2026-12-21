@@ -6,12 +6,9 @@ higienização de registros sem preço, padronização de classes categóricas e
 
 import numpy as np
 import pandas as pd
-from logging_config import config_logger
 from loguru import logger
 
 from ml_core.preprocessing.constants import UNUSED_FEATURES
-
-config_logger()
 
 
 class DataCleaner:
@@ -83,10 +80,14 @@ class DataCleaner:
 
         mapping = {
             "House": "casa",
+            "SingleFamilyResidence": "casa",
+            "Residence": "casa",
             "Apartment": "apartamento",
+            "Condominium": "apartamento",
             "Place": "outro",
         }
 
+        df = df.copy()
         df["tipo_imovel"] = df["tipo_imovel"].map(lambda val: mapping.get(val, val))
 
         return df

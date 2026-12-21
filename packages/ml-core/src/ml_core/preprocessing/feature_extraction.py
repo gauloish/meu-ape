@@ -5,14 +5,32 @@ e refina a classificação do imóvel em `tipo_imovel` a partir dos textos da co
 """
 
 import re
+from typing import Any
 
 import pandas as pd
-from logging_config import config_logger
 from loguru import logger
 
 from ml_core.preprocessing.constants import FEATURES_MAPPING
 
-config_logger()
+_TRUTHY_STRINGS: frozenset[str] = frozenset({"true", "1", "sim", "yes", "s", "y"})
+
+
+def _parse_bool_value(value: Any) -> bool:
+    """Converte valores heterogêneos (bool, string, numérico ou nulo) para booleano seguro.
+
+    Args:
+        value (Any): Valor bruto originado de CSV, JSON-LD ou banco de dados.
+
+    Returns:
+        bool: ``True`` para representações afirmativas; ``False`` caso contrário ou se nulo.
+    """
+    if value is None or pd.isna(value):
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in _TRUTHY_STRINGS
 
 
 class FeatureExtractor:
@@ -70,13 +88,15 @@ class FeatureExtractor:
         """
         logger.info("Extraindo variáveis de comodidades.")
 
+        df = df.copy()
         for feature_name, amenities in FEATURES_MAPPING.items():
-            logger.info(f"Extraindo comodidade para '{feature_name}'.")
+            logger.debug(f"Extraindo comodidade para '{feature_name}'.")
 
             df[feature_name] = self._extract_amenities_feature(df, amenities)
 
         if "aceita_pets" in df.columns:
-            df["pets"] = df["pets"] | df["aceita_pets"].fillna(False).astype("boolean")
+            pets_flag = df["aceita_pets"].map(_parse_bool_value).astype("boolean")
+            df["pets"] = df["pets"] | pets_flag
 
             df = df.drop(columns=["aceita_pets"])
 
@@ -99,15 +119,28 @@ class FeatureExtractor:
 
         logger.info("Extraindo tipo do imóvel a partir da coluna 'titulo'.")
 
-        first_word = df["titulo"].fillna("").astype(str).str.split(n=1, expand=True)[0]
+        df = df.copy()
+        if df.empty:
+            return df.drop(columns=["titulo"], errors="ignore")
+
+        first_word = (
+            df["titulo"]
+            .fillna("")
+            .astype(str)
+            .str.strip()
+            .str.split()
+            .str[0]
+            .fillna("")
+            .str.lower()
+        )
 
         class_mapping = {
-            "Casa": "casa",
-            "Apartamento": "apartamento",
-            "Flat": "flat",
-            "Cobertura": "cobertura",
-            "Sobrado": "sobrado",
-            "Studio": "studio",
+            "casa": "casa",
+            "apartamento": "apartamento",
+            "flat": "flat",
+            "cobertura": "cobertura",
+            "sobrado": "sobrado",
+            "studio": "studio",
         }
 
         extracted_classes = first_word.map(class_mapping).fillna("outro")
