@@ -1,11 +1,11 @@
-"""SQLAlchemy engine factory supporting both PostgreSQL (Vercel/Neon) and local SQLite.
+"""Fábrica de engine SQLAlchemy com suporte a PostgreSQL (Supabase/Neon) e fallback SQLite.
 
-The engine is resolved in this priority order:
-1. ``DATABASE_URL`` environment variable (Postgres connection string for production).
-2. Local SQLite file at ``data/cache/geocoding.db`` (development fallback).
+A resolução da engine segue a seguinte ordem de prioridade:
+1. Variável de ambiente ``DATABASE_URL`` (conexão PostgreSQL em produção/Supabase).
+2. Arquivo SQLite local em ``data/cache/ingestion.db`` (fallback de desenvolvimento).
 
-The ``DATABASE_URL`` must use the ``postgresql+psycopg://`` scheme to be compatible
-with the psycopg v3 driver required by SQLAlchemy 2.x async support.
+A ``DATABASE_URL`` é normalizada automaticamente para o driver ``postgresql+psycopg://``
+compatível com psycopg v3 e SQLAlchemy 2.x.
 """
 
 import os
@@ -20,14 +20,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _build_engine() -> Engine:
-    """Build the SQLAlchemy engine from environment or local fallback.
+    """Constrói a engine SQLAlchemy a partir do ambiente ou fallback SQLite local.
 
     Returns:
-        Configured SQLAlchemy Engine instance.
+        Engine: Instância configurada da engine SQLAlchemy.
     """
     database_url = os.getenv("DATABASE_URL")
     if database_url:
-        # Vercel/Neon provides a postgres:// URL; SQLAlchemy requires the dialect prefix.
         if database_url.startswith("postgres://"):
             database_url = database_url.replace(
                 "postgres://", "postgresql+psycopg://", 1
@@ -40,8 +39,8 @@ def _build_engine() -> Engine:
             )
         return create_engine(database_url, pool_pre_ping=True)
 
-    # Local SQLite fallback for development
-    db_path = PROJECT_ROOT / "artifacts" / "geocoder" / "cache" / "geocoding.db"
+    # Fallback SQLite local para desenvolvimento e testes offline
+    db_path = PROJECT_ROOT / "data" / "cache" / "ingestion.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return create_engine(f"sqlite:///{db_path}")
 

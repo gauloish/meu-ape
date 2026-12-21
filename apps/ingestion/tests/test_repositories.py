@@ -1,6 +1,6 @@
 """Suíte de testes unitários para o repositório de anúncios (ListingRepository) e histórico de preços."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -124,7 +124,7 @@ def test_add_many_handles_nan_and_invalid_scraped_at(db_session: Session):
     repo.add_many(
         [make_record("1", condominio=np.nan, bairro=np.nan, scraped_at="ontem")]
     )
-    repo.add_many([make_record("2", scraped_at=datetime(2026, 1, 1))])
+    repo.add_many([make_record("2", scraped_at=datetime(2026, 1, 1, tzinfo=UTC))])
 
     first = db_session.get(Listing, "1")
     assert first is not None
@@ -133,7 +133,8 @@ def test_add_many_handles_nan_and_invalid_scraped_at(db_session: Session):
     assert first.scraped_at is not None
     second = db_session.get(Listing, "2")
     assert second is not None
-    assert second.scraped_at == datetime(2026, 1, 1)
+    assert second.scraped_at is not None
+    assert second.scraped_at.replace(tzinfo=UTC) == datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def test_add_many_empty(db_session: Session):

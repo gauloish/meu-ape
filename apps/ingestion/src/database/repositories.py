@@ -1,11 +1,13 @@
-"""Repository implementations for database entity access, URL/ID deduplication, and price history."""
+"""Repositório de acesso a dados para anúncios, deduplicação por ID/URL, histórico e exportação."""
 
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
+from loguru import logger
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.database.models import Listing, ListingPriceHistory
@@ -38,7 +40,7 @@ def _safe_str(val: Any) -> str | None:
 
 
 def _parse_scraped_at(raw_scraped: Any) -> datetime:
-    """Convert raw scraped_at value to a datetime object."""
+    """Converte o valor bruto de ``scraped_at`` em um objeto ``datetime``."""
     if isinstance(raw_scraped, str) and not pd.isna(raw_scraped):
         try:
             return datetime.fromisoformat(raw_scraped)
@@ -50,39 +52,85 @@ def _parse_scraped_at(raw_scraped: Any) -> datetime:
 
 
 class ListingRepository:
-    """Repository managing property listing persistence, ID/URL deduplication, and price history."""
+    """Repositório para persistência de imóveis, deduplicação por ID/URL e histórico de preços."""
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session) -> None:
+        """Inicializa o repositório com uma sessão ativa do SQLAlchemy.
+
+        Args:
+            session (Session): Sessão síncrona do SQLAlchemy.
+        """
         self.session = session
 
     def get_all_ids(self) -> set[str]:
-        """Fetch set of all listing IDs currently stored in the database.
+        """Recupera o conjunto de todos os ``listing_id`` persistidos no banco.
 
         Returns:
-            Set of listing ID strings.
+            set[str]: Conjunto de identificadores de anúncios.
         """
         stmt = select(Listing.listing_id)
         results = self.session.scalars(stmt).all()
         return set(results)
 
     def get_all_urls(self) -> set[str]:
-        """Fetch set of all normalised listing URLs currently stored in the database.
+        """Recupera o conjunto de todas as URLs normalizadas armazenadas no banco.
 
         Returns:
-            Set of normalised URL strings.
+            set[str]: Conjunto de URLs canônicas.
         """
         stmt = select(Listing.url).where(Listing.url.is_not(None))
         results = self.session.scalars(stmt).all()
         return {norm for u in results if u and (norm := normalize_url(u)) is not None}
 
-    def get_existing_ids(self, listing_ids: Iterable[str]) -> set[str]:
-        """Query database for listing IDs that are already persisted.
-
-        Args:
-            listing_ids: Collection of listing IDs to check.
+    def export_all_as_records(self) -> list[dict[str, Any]]:
+        """Exporta todos os imóveis da tabela ``listings`` como dicionários tabulares.
 
         Returns:
-            Set of listing IDs present in the database.
+            list[dict[str, Any]]: Lista de registros pronta para exportação em Parquet/DataFrame.
+        """
+        stmt = select(Listing).order_by(Listing.listing_id.asc())
+        listings = self.session.scalars(stmt).all()
+        records: list[dict[str, Any]] = []
+        for item in listings:
+            records.append(
+                {
+                    "id": item.listing_id,
+                    "titulo": item.titulo,
+                    "tipo_imovel": item.tipo_imovel,
+                    "url": item.url,
+                    "preco": item.preco,
+                    "moeda": item.moeda,
+                    "condominio": item.condominio,
+                    "area_m2": item.area_m2,
+                    "quartos": item.quartos,
+                    "banheiros": item.banheiros,
+                    "vagas": item.vagas,
+                    "bairro": item.bairro,
+                    "rua": item.rua,
+                    "cidade": item.cidade,
+                    "estado": item.estado,
+                    "pais": item.pais,
+                    "aceita_pets": item.aceita_pets,
+                    "comodidades": item.comodidades,
+                    "fotos_urls": item.fotos_urls,
+                    "descricao_completa": item.descricao_completa,
+                    "data_publicacao": item.data_publicacao,
+                    "data_modificacao": item.data_modificacao,
+                    "scraped_at": (
+                        item.scraped_at.isoformat() if item.scraped_at else None
+                    ),
+                }
+            )
+        return records
+
+    def get_existing_ids(self, listing_ids: Iterable[str]) -> set[str]:
+        """Consulta quais identificadores fornecidos já existem no banco de dados.
+
+        Args:
+            listing_ids (Iterable[str]): Coleção de IDs a verificar.
+
+        Returns:
+            set[str]: Subconjunto de IDs já persistidos.
         """
         ids_list = [str(i) for i in listing_ids if i and not pd.isna(i)]
         if not ids_list:
@@ -98,13 +146,13 @@ class ListingRepository:
         return existing
 
     def get_existing_urls(self, urls: Iterable[str]) -> set[str]:
-        """Query database for normalised listing URLs that are already persisted.
+        """Consulta quais URLs normalizadas fornecidas já existem no banco de dados.
 
         Args:
-            urls: Collection of listing URLs to check.
+            urls (Iterable[str]): Coleção de URLs a verificar.
 
         Returns:
-            Set of normalised URLs present in the database.
+            set[str]: Subconjunto de URLs normalizadas já persistidas.
         """
         norm_list = [
             norm
@@ -128,7 +176,7 @@ class ListingRepository:
     def _get_existing_by_ids_or_urls(
         self, listing_ids: Iterable[str], urls: Iterable[str]
     ) -> tuple[dict[str, Listing], dict[str, Listing]]:
-        """Load existing Listing entities matched by ID or normalised URL."""
+        """Carrega entidades ``Listing`` existentes casadas por ID ou URL normalizada."""
         by_id: dict[str, Listing] = {}
         by_url: dict[str, Listing] = {}
 
@@ -156,18 +204,21 @@ class ListingRepository:
     def add_many(
         self, records: list[dict[str, Any]], source: str = "zap_scrape"
     ) -> int:
-        """Insert new listing records and track price history changes for existing listings.
+        """Insere novos anúncios e registra histórico quando preço ou condomínio mudam.
 
-        Deduplicates both within the batch and against the database by ``listing_id``
-        and canonical ``url``. When an existing listing has a new price, updates the
-        listing price and records a new entry in ``listing_price_history``.
+        Realiza deduplicação intra-lote e contra o banco por ``listing_id`` e URL
+        canônica. Em caso de falha de persistência, executa ``rollback()`` explícito.
 
         Args:
-            records: List of parsed listing dictionaries.
-            source: Identifier of the data source for price history tracking.
+            records (list[dict[str, Any]]): Lista de dicionários de anúncios normalizados.
+            source (str, optional): Rótulo de origem gravado no histórico de preços.
+                Padrão é ``"zap_scrape"``.
 
         Returns:
-            Count of newly inserted listings.
+            int: Quantidade de novos imóveis inseridos na tabela ``listings``.
+
+        Raises:
+            SQLAlchemyError: Se ocorrer erro transacional durante o commit.
         """
         if not records:
             return 0
@@ -220,30 +271,35 @@ class ListingRepository:
                 existing_by_url.get(resolved_url) if resolved_url else None
             )
             if existing is not None:
-                if new_price is not None and (
+                price_changed = new_price is not None and (
                     existing.preco is None or abs(existing.preco - new_price) > 1e-2
-                ):
-                    existing.preco = new_price
-                    if new_condo is not None:
+                )
+                condo_changed = new_condo is not None and (
+                    existing.condominio is None
+                    or abs(existing.condominio - new_condo) > 1e-2
+                )
+                if price_changed or condo_changed:
+                    if price_changed:
+                        existing.preco = new_price
+                    if condo_changed:
                         existing.condominio = new_condo
                     if mod := _safe_str(r.get("data_modificacao")):
                         existing.data_modificacao = mod
                     existing.scraped_at = scraped_dt
-                    history_objs.append(
-                        ListingPriceHistory(
-                            listing_id=existing.listing_id,
-                            url=existing.url or resolved_url,
-                            preco=new_price,
-                            condominio=(
-                                new_condo
-                                if new_condo is not None
-                                else existing.condominio
-                            ),
-                            moeda=moeda,
-                            fonte=source,
-                            observed_at=scraped_dt,
+
+                    effective_price = new_price if price_changed else existing.preco
+                    if effective_price is not None:
+                        history_objs.append(
+                            ListingPriceHistory(
+                                listing_id=existing.listing_id,
+                                url=existing.url or resolved_url,
+                                preco=effective_price,
+                                condominio=existing.condominio,
+                                moeda=moeda,
+                                fonte=source,
+                                observed_at=scraped_dt,
+                            )
                         )
-                    )
                     updated_existing = True
                 continue
 
@@ -290,21 +346,26 @@ class ListingRepository:
         if not objs and not history_objs and not updated_existing:
             return 0
 
-        if objs:
-            self.session.add_all(objs)
-        if history_objs:
-            self.session.add_all(history_objs)
-        self.session.commit()
+        try:
+            if objs:
+                self.session.add_all(objs)
+            if history_objs:
+                self.session.add_all(history_objs)
+            self.session.commit()
+        except SQLAlchemyError:
+            self.session.rollback()
+            raise
+
         return len(objs)
 
     def get_price_history(self, listing_id: str) -> list[ListingPriceHistory]:
-        """Return chronological price history entries for a specific listing.
+        """Retorna o histórico cronológico de preços de um imóvel específico.
 
         Args:
-            listing_id: Canonical listing ID string.
+            listing_id (str): Identificador canônico do anúncio.
 
         Returns:
-            List of ListingPriceHistory instances ordered by observation time.
+            list[ListingPriceHistory]: Entradas ordenadas cronologicamente.
         """
         stmt = (
             select(ListingPriceHistory)
@@ -315,23 +376,56 @@ class ListingRepository:
         )
         return list(self.session.scalars(stmt).all())
 
+    def has_index_reference_applied(self, source_tag: str) -> bool:
+        """Verifica se um marcador de reajuste já foi aplicado ao histórico de preços.
+
+        Args:
+            source_tag (str): Rótulo único de referência (ex.: ``"fipezap_index:2026-03"``).
+
+        Returns:
+            bool: ``True`` se já existir registro gravado com ``fonte == source_tag``.
+        """
+        stmt = (
+            select(ListingPriceHistory.id)
+            .where(ListingPriceHistory.fonte == source_tag)
+            .limit(1)
+        )
+        return self.session.scalars(stmt).first() is not None
+
     def apply_price_index(
         self,
         factor: float,
         source: str = "fipezap_index",
         observed_at: datetime | None = None,
+        reference_key: str | None = None,
     ) -> int:
-        """Apply a multiplicative price index factor to all priced listings and record history.
+        """Aplica um fator multiplicativo de índice de preços aos imóveis e registra histórico.
+
+        Quando ``reference_key`` é informado (ex.: ``"2026-03"``), compõe um marcador
+        idempotente (``"{source}:{reference_key}"``) e impede aplicação duplicada do
+        mesmo período sobre a base.
 
         Args:
-            factor: Multiplicative adjustment factor (e.g. 1.0078 for +0.78%).
-            source: Label identifying the index adjustment source.
-            observed_at: Timestamp of the adjustment (defaults to current UTC time).
+            factor (float): Fator multiplicativo de reajuste (ex.: ``1.0083`` para +0,83%).
+            source (str, optional): Prefixo de origem gravado no histórico. Padrão é ``"fipezap_index"``.
+            observed_at (datetime | None, optional): Data/hora da observação. Padrão é UTC atual.
+            reference_key (str | None, optional): Identificador do período de referência para idempotência.
+                Padrão é None.
 
         Returns:
-            Number of listings updated.
+            int: Quantidade de imóveis atualizados (0 se o fator for neutro ou o período já tiver sido aplicado).
+
+        Raises:
+            SQLAlchemyError: Se ocorrer erro transacional durante o commit.
         """
         if abs(factor - 1.0) < 1e-9:
+            return 0
+
+        source_tag = f"{source}:{reference_key}" if reference_key else source
+        if reference_key and self.has_index_reference_applied(source_tag):
+            logger.warning(
+                f"Índice '{source_tag}' já aplicado anteriormente; pulando para manter idempotência."
+            )
             return 0
 
         ts = observed_at or datetime.now(UTC)
@@ -354,11 +448,16 @@ class ListingRepository:
                     preco=adjusted_price,
                     condominio=listing.condominio,
                     moeda=listing.moeda or "BRL",
-                    fonte=source,
+                    fonte=source_tag,
                     observed_at=ts,
                 )
             )
 
-        self.session.add_all(history_objs)
-        self.session.commit()
+        try:
+            self.session.add_all(history_objs)
+            self.session.commit()
+        except SQLAlchemyError:
+            self.session.rollback()
+            raise
+
         return len(history_objs)

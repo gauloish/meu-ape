@@ -1,8 +1,8 @@
-"""SQLAlchemy ORM models for the meu-ape database schema.
+"""Modelos ORM SQLAlchemy do esquema de banco de dados da ingestão.
 
-Models:
-    Listing: A real-estate property listing in Goiânia.
-    ListingPriceHistory: Chronological price observation history for a property listing.
+Modelos:
+    Listing: Anúncio de imóvel residencial ou comercial em Goiânia.
+    ListingPriceHistory: Histórico cronológico de observações de preço e condomínio.
 """
 
 from datetime import datetime
@@ -14,10 +14,10 @@ from src.database.base import Base
 
 
 class Listing(Base):
-    """A real-estate property listing stored in PostgreSQL.
+    """Anúncio de imóvel persistido no PostgreSQL.
 
-    The ``listing_id`` is the canonical identifier used as primary key.
-    Uniqueness is enforced by ``listing_id`` and canonical ``url`` at repository level.
+    O campo ``listing_id`` atua como chave primária canônica; a unicidade por
+    URL normalizada é apoiada por índice em ``url`` e verificada no repositório.
     """
 
     __tablename__ = "listings"
@@ -25,7 +25,7 @@ class Listing(Base):
     listing_id: Mapped[str] = mapped_column(String, primary_key=True)
     titulo: Mapped[str | None] = mapped_column(Text)
     tipo_imovel: Mapped[str | None] = mapped_column(String(100))
-    url: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text, index=True)
     preco: Mapped[float | None] = mapped_column(Float)
     moeda: Mapped[str | None] = mapped_column(String(10))
     condominio: Mapped[float | None] = mapped_column(Float)
@@ -51,7 +51,7 @@ class Listing(Base):
 
 
 class ListingPriceHistory(Base):
-    """Chronological price and condominium fee record for a property listing."""
+    """Registro cronológico de variação de preço e condomínio de um imóvel."""
 
     __tablename__ = "listing_price_history"
 
