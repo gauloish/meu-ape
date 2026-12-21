@@ -71,6 +71,21 @@ def test_inference_request_rejects_partial_coordinates(
         InferenceRequest.model_validate({**valid_payload_minimal, "longitude": -49.27})
 
 
+def test_inference_request_normalizes_nan_coordinates_to_none(
+    valid_payload_minimal: dict[str, Any],
+):
+    """Garante normalização de float('nan') em coordenadas para None."""
+    req = InferenceRequest.model_validate(
+        {
+            **valid_payload_minimal,
+            "latitude": float("nan"),
+            "longitude": float("nan"),
+        }
+    )
+    assert req.latitude is None
+    assert req.longitude is None
+
+
 def test_inference_request_valid_all_features(
     valid_payload_all_features: dict[str, Any],
 ):

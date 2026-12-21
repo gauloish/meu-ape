@@ -269,7 +269,7 @@ def test_openapi_schema_endpoint(client: TestClient):
 
 
 def test_cors_preflight_request(client: TestClient):
-    """Valida comportamento do middleware CORS para requisições com header Origin."""
+    """Valida comportamento seguro do middleware CORS sem credenciais em origem wildcard."""
     response = client.options(
         "/predict",
         headers={
@@ -279,3 +279,43 @@ def test_cors_preflight_request(client: TestClient):
     )
     assert response.status_code == 200
     assert "access-control-allow-origin" in response.headers
+    assert response.headers.get("access-control-allow-credentials") != "true"
+
+
+def test_predict_endpoint_enforces_rate_limit(client: TestClient, monkeypatch):
+    """Garante retorno HTTP 429 quando o limite de taxa em POST /predict é excedido."""
+    from src.config import settings
+
+    monkeypatch.setattr(settings, "rate_limit_predict", "2/minute")
+    mock_model = MagicMock()
+    mock_model.predict.return_value = np.array([750000.0])
+    app.state.model = mock_model
+
+    try:
+        r1 = client.post("/predict", json=get_sample_payload())
+        r2 = client.post("/predict", json=get_sample_payload())
+        r3 = client.post("/predict", json=get_sample_payload())
+
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert r3.status_code == 429
+    finally:
+        app.state.model = None
+
+
+def test_predict_endpoint_accepts_decimal_area_and_condominio(client: TestClient):
+    """Valida envio de valores decimais em area_m2 e condominio via HTTP."""
+    mock_model = MagicMock()
+    mock_model.predict.return_value = np.array([520000.0])
+    app.state.model = mock_model
+
+    payload = get_sample_payload()
+    payload["area_m2"] = 68.5
+    payload["condominio"] = 420.75
+
+    try:
+        response = client.post("/predict", json=payload)
+        assert response.status_code == 200
+        assert response.json()["estimated_price"] == 520000.0
+    finally:
+        app.state.model = None

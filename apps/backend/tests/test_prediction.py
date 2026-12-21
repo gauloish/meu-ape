@@ -129,11 +129,14 @@ def test_predict_imovel_price_handles_model_exception(valid_payload_dict: dict):
     assert exc_info.value.detail == "Falha interna ao processar a inferência do modelo."
 
 
-def test_predict_imovel_price_rejects_non_finite_output(valid_payload_dict: dict):
-    """Garante rejeição com HTTP 500 caso o modelo retorne NaN ou valor negativo."""
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), -100.0, 0.0])
+def test_predict_imovel_price_rejects_invalid_outputs(
+    valid_payload_dict: dict, bad_value: float
+):
+    """Garante rejeição com HTTP 500 para saídas não finitas, negativas ou nulas."""
     payload = InferenceRequest(**valid_payload_dict)
     mock_model = MagicMock()
-    mock_model.predict.return_value = np.array([float("nan")])
+    mock_model.predict.return_value = np.array([bad_value])
 
     with pytest.raises(HTTPException) as exc_info:
         predict_imovel_price(request=_mock_request(), payload=payload, model=mock_model)
