@@ -1,0 +1,15 @@
+# Proprietários padrão de revisão de código por diretório.
+# Para adicionar revisores específicos por microsserviço, inclua o @handle do GitHub
+# correspondente (ex.: /apps/ingestion/ @gauloish @outro-contribuidor).
+
+* @gauloish
+
+/.github/ @gauloish
+/packages/ml-core/ @gauloish
+/packages/geocoding-client/ @gauloish
+/packages/logging-config/ @gauloish
+/apps/backend/ @gauloish
+/apps/geocoding-api/ @gauloish
+/apps/ml-worker/ @gauloish
+/apps/ingestion/ @gauloish
+/apps/frontend/ @gauloish
