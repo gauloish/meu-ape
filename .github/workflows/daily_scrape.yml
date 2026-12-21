@@ -1,4 +1,4 @@
-name: Ingestion & Price Index Sync
+name: Ingestion, Price Index & HF Snapshot Sync
 
 on:
   # Agendamento automático desativado devido ao bloqueio WAF/HTTP 403 em IPs de datacenter
@@ -13,10 +13,16 @@ on:
         options:
           - apply-index
           - daily-scrape
+          - publish-snapshot
+      publish_snapshot:
+        description: "Publicar snapshot atualizado do PostgreSQL no Hugging Face Hub"
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   ingestion-sync:
-    name: Ingestion & Price History Sync
+    name: Ingestion, Price History & HF Dataset Snapshot
     runs-on: ubuntu-latest
 
     steps:
@@ -41,9 +47,19 @@ jobs:
         working-directory: apps/ingestion
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_DATASET_REPO_ID: ${{ secrets.HF_DATASET_REPO_ID }}
         run: |
-          if [ "${{ inputs.mode }}" = "apply-index" ]; then
+          if [ "${{ inputs.mode }}" = "publish-snapshot" ]; then
+            uv run --frozen --package ingestion python main.py publish-snapshot
+          elif [ "${{ inputs.mode }}" = "apply-index" ]; then
             uv run --frozen --package ingestion python main.py apply-index
+            if [ "${{ inputs.publish_snapshot }}" = "true" ] && [ -n "$HF_TOKEN" ] && [ -n "$HF_DATASET_REPO_ID" ]; then
+              uv run --frozen --package ingestion python main.py publish-snapshot
+            fi
           else
             uv run --frozen --package ingestion python main.py daily-scrape --concurrency 1 --apply-fipezap
+            if [ "${{ inputs.publish_snapshot }}" = "true" ] && [ -n "$HF_TOKEN" ] && [ -n "$HF_DATASET_REPO_ID" ]; then
+              uv run --frozen --package ingestion python main.py publish-snapshot
+            fi
           fi
