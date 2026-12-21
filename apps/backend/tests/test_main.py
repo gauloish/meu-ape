@@ -118,8 +118,16 @@ async def test_lifespan_startup_handles_download_exception():
 
 def test_app_configuration_metadata():
     """Valida metadados e registro de rotas e middlewares no objeto app FastAPI."""
+    import tomllib
+    from pathlib import Path
+
+    pyproject = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
+    )
     assert app.title == "Meu Apê - API de Inferência"
-    assert app.version == "0.1.0"
+    assert app.version == pyproject["project"]["version"]
 
     openapi_paths = app.openapi()["paths"]
     assert "/health" in openapi_paths

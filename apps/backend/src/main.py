@@ -1,7 +1,10 @@
 """Aplicação principal FastAPI para o serviço de backend e inferência de Machine Learning."""
 
+import importlib.metadata
+import tomllib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, cast
 
 import joblib
@@ -88,10 +91,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.model = None
 
 
+def _resolve_app_version() -> str:
+    """Resolve a versão da aplicação a partir dos metadados do pacote ou do ``pyproject.toml``.
+
+    Returns:
+        str: Versão SemVer ativa da aplicação ou ``"0.0.0-dev"`` como fallback seguro.
+    """
+    try:
+        return importlib.metadata.version("backend")
+    except importlib.metadata.PackageNotFoundError:
+        pyproject_path = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        if pyproject_path.is_file():
+            data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+            version = data.get("project", {}).get("version")
+            if isinstance(version, str) and version:
+                return version
+        return "0.0.0-dev"
+
+
 app = FastAPI(
     title="Meu Apê - API de Inferência",
     description="API FastAPI de alta performance para inferência de preços de imóveis com modelo treinado XGBoost.",
-    version="0.1.0",
+    version=_resolve_app_version(),
     lifespan=lifespan,
 )
 
