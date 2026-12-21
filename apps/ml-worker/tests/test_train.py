@@ -246,3 +246,112 @@ def test_train_model_push_to_hub_missing_repo_id_raises_fail_fast(
                 random_state=42,
             )
         mock_opt.assert_not_called()
+
+
+def test_train_model_end_to_end_real_pipeline_and_joblib_reload(tmp_path: Path):
+    """Integração real ponta-a-ponta: pré-processamento, Nested CV, Optuna, joblib e predição."""
+    import json
+
+    import joblib
+    from geocoding_client.schemas import (
+        BatchGeocodingResponse,
+        GeocodingData,
+        GeocodingResponse,
+    )
+
+    rng = np.random.default_rng(123)
+    n_rows = 24
+    ruas = [f"Rua T-{i}" for i in range(n_rows)]
+
+    df_raw = pd.DataFrame(
+        {
+            "id": [str(2000 + i) for i in range(n_rows)],
+            "titulo": [
+                "Apartamento padrão" if i % 2 == 0 else "Casa térrea"
+                for i in range(n_rows)
+            ],
+            "tipo_imovel": [
+                "Apartment" if i % 2 == 0 else "House" for i in range(n_rows)
+            ],
+            "url": [
+                f"https://www.zapimoveis.com.br/imovel/{i}/" for i in range(n_rows)
+            ],
+            "preco": rng.uniform(350_000.0, 1_100_000.0, n_rows),
+            "moeda": ["BRL"] * n_rows,
+            "condominio": rng.uniform(200.0, 900.0, n_rows),
+            "area_m2": rng.uniform(50.0, 210.0, n_rows),
+            "quartos": rng.integers(1, 5, n_rows),
+            "banheiros": rng.integers(1, 4, n_rows),
+            "vagas": rng.integers(1, 4, n_rows),
+            "bairro": ["Setor Bueno"] * n_rows,
+            "rua": ruas,
+            "cidade": ["Goiânia"] * n_rows,
+            "estado": ["GO"] * n_rows,
+            "pais": ["BR"] * n_rows,
+            "aceita_pets": ["True" if i % 2 == 0 else "False" for i in range(n_rows)],
+            "comodidades": [
+                "Pool, Gym, Elevator" if i % 2 == 0 else "Garden, Barbecue"
+                for i in range(n_rows)
+            ],
+            "fotos_urls": ["https://img.test/1.jpg"] * n_rows,
+            "descricao_completa": ["Imóvel bem localizado"] * n_rows,
+            "data_publicacao": ["2026-01-10"] * n_rows,
+            "data_modificacao": ["2026-02-10"] * n_rows,
+            "scraped_at": ["2026-03-01T12:00:00+00:00"] * n_rows,
+        }
+    )
+
+    def _fake_batch_geocode(_self, addresses: list[str]) -> BatchGeocodingResponse:
+        return BatchGeocodingResponse(
+            results=[
+                GeocodingResponse(
+                    source="cache",
+                    data=GeocodingData(
+                        place_id=str(idx),
+                        address=addr,
+                        latitude=float(-16.74 + idx * 0.003),
+                        longitude=float(-49.29 + (idx % 7) * 0.008),
+                        formatted_address=addr,
+                    ),
+                )
+                for idx, addr in enumerate(addresses)
+            ]
+        )
+
+    with patch(
+        "geocoding_client.GeocodingClient.batch_geocode_sync",
+        new=_fake_batch_geocode,
+    ):
+        result = train_model(
+            dataset_source=df_raw,
+            repo_id=None,
+            push_to_hub=False,
+            n_trials=2,
+            k_folds=2,
+            run_evaluation=True,
+            output_dir=tmp_path,
+            random_state=42,
+        )
+
+        # Prepara X real de inferência com 36 colunas para testar o artefato salvo
+        X_infer, _ = prepare_data(df_raw.head(3))
+
+    model_path = tmp_path / "model.joblib"
+    metrics_path = tmp_path / "metrics.json"
+    assert model_path.exists()
+    assert metrics_path.exists()
+
+    loaded_pipeline = joblib.load(model_path)
+    preds = loaded_pipeline.predict(X_infer)
+    assert preds.shape == (3,)
+    assert np.all(np.isfinite(preds))
+    assert np.all(preds > 0)
+
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    assert result["n_features"] == 36
+    assert metrics["n_features"] == 36
+    assert metrics["n_samples"] == n_rows
+    assert metrics["best_cv_mae"] > 0
+    assert "ml-core" in metrics["environment"]
+    summary = metrics["evaluation"]["metrics_summary"]
+    assert {"mae", "rmse", "r2", "mape"}.issubset(summary.keys())
