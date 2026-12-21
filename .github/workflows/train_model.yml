@@ -1,0 +1,187 @@
+name: ML Model Training
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Modo de execução do ml-worker"
+        required: true
+        default: "train"
+        type: choice
+        options:
+          - train
+          - evaluate
+          - optimize
+      n_trials:
+        description: "Número de trials do Optuna"
+        required: true
+        default: "20"
+        type: string
+      k_folds:
+        description: "Número de folds para validação cruzada"
+        required: true
+        default: "5"
+        type: string
+      push_to_hub:
+        description: "Publicar model.joblib e metrics.json no Hugging Face Hub (apenas no modo train)"
+        required: false
+        default: true
+        type: boolean
+  # Descomente para habilitar retreinamento agendado (ex.: todo dia 1º às 06:00 UTC / 03:00 BRT):
+  # schedule:
+  #   - cron: "0 6 1 * *"
+
+concurrency:
+  group: ml-model-training
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  train-model:
+    name: Train Model (Geocoding API + ML Worker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Validate required secrets
+        env:
+          MODE: ${{ inputs.mode || 'train' }}
+          PUSH_TO_HUB: ${{ github.event_name == 'schedule' || inputs.push_to_hub }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_DATASET_REPO_ID: ${{ secrets.HF_DATASET_REPO_ID }}
+          HF_MODEL_REPO_ID: ${{ secrets.HF_MODEL_REPO_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HF_DATASET_REPO_ID" ]; then
+            echo "::error::Secret obrigatória ausente: HF_DATASET_REPO_ID (repositório de dataset no Hugging Face Hub)."
+            exit 1
+          fi
+          if [ "$MODE" = "train" ] && [ "$PUSH_TO_HUB" = "true" ]; then
+            if [ -z "$HF_TOKEN" ]; then
+              echo "::error::Secret obrigatória ausente: HF_TOKEN (necessária para publicar o modelo no Hugging Face Hub)."
+              exit 1
+            fi
+            if [ -z "$HF_MODEL_REPO_ID" ]; then
+              echo "::error::Secret obrigatória ausente: HF_MODEL_REPO_ID (repositório de modelo no Hugging Face Hub)."
+              exit 1
+            fi
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure runtime secrets for Geocoding API
+        env:
+          SECRET_POSTGRES_PASSWORD: ${{ secrets.GEO_POSTGRES_PASSWORD }}
+          SECRET_GEO_API_KEY_APP: ${{ secrets.GEO_API_KEY_APP }}
+          SECRET_GEO_API_KEY_ML: ${{ secrets.GEO_API_KEY_ML }}
+        run: |
+          set -euo pipefail
+          PG_PASS="${SECRET_POSTGRES_PASSWORD:-$(openssl rand -hex 24)}"
+          KEY_APP="${SECRET_GEO_API_KEY_APP:-$(openssl rand -hex 24)}"
+          KEY_ML="${SECRET_GEO_API_KEY_ML:-$(openssl rand -hex 24)}"
+          echo "::add-mask::$PG_PASS"
+          echo "::add-mask::$KEY_APP"
+          echo "::add-mask::$KEY_ML"
+          {
+            echo "POSTGRES_PASSWORD=$PG_PASS"
+            echo "GEO_API_KEY_APP=$KEY_APP"
+            echo "GEO_API_KEY_ML=$KEY_ML"
+          } >> "$GITHUB_ENV"
+
+      - name: Cache Goiânia OSM PBF map
+        id: cache-pbf
+        uses: actions/cache@v4
+        with:
+          path: apps/geocoding-api/artifacts/nominatim/goiania.osm.pbf
+          key: nominatim-goiania-pbf-${{ hashFiles('apps/geocoding-api/scripts/setup.sh') }}
+
+      - name: Prepare Goiânia OSM map for Nominatim
+        if: steps.cache-pbf.outputs.cache-hit != 'true'
+        working-directory: apps/geocoding-api
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends osmium-tool wget
+          ./scripts/setup.sh
+          # Remove o PBF completo do Centro-Oeste após o recorte para preservar espaço em disco no runner
+          rm -rf artifacts/open_street_map
+
+      - name: Start geocoding-api containers (PostgreSQL + Nominatim + FastAPI)
+        working-directory: apps/geocoding-api
+        env:
+          API_PORT: "8002"
+          LOG_LEVEL: "INFO"
+        run: |
+          set -euo pipefail
+          docker compose up --build -d --wait --wait-timeout 900
+
+      - name: Verify geocoding-api health
+        run: |
+          set -euo pipefail
+          curl -fsS http://127.0.0.1:8002/health
+          echo ""
+
+      - name: Build and run ml-worker container
+        working-directory: apps/ml-worker
+        env:
+          MODE: ${{ inputs.mode || 'train' }}
+          N_TRIALS: ${{ inputs.n_trials || '20' }}
+          K_FOLDS: ${{ inputs.k_folds || '5' }}
+          PUSH_TO_HUB: ${{ github.event_name == 'schedule' || inputs.push_to_hub }}
+          DATASET_SOURCE: ${{ secrets.HF_DATASET_REPO_ID }}
+          REPO_ID: ${{ secrets.HF_MODEL_REPO_ID }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GEO_API_URL: "http://host.docker.internal:8002"
+          GEO_API_KEY: ${{ env.GEO_API_KEY_ML }}
+          GEO_TIMEOUT: "60.0"
+          GEO_MAX_RETRIES: "5"
+          GEO_BACKOFF_FACTOR: "2.0"
+          LOG_LEVEL: "INFO"
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          chmod 777 artifacts
+          docker compose build ml_worker
+
+          CMD_ARGS=(
+            python main.py
+            --mode "$MODE"
+            --dataset-source "$DATASET_SOURCE"
+            --n-trials "$N_TRIALS"
+            --k-folds "$K_FOLDS"
+          )
+
+          if [ "$MODE" = "train" ] && [ "$PUSH_TO_HUB" = "true" ]; then
+            CMD_ARGS+=(--push-to-hub --repo-id "$REPO_ID")
+          elif [ -n "$REPO_ID" ]; then
+            CMD_ARGS+=(--repo-id "$REPO_ID")
+          fi
+
+          docker compose run --rm \
+            -v "$PWD/artifacts:/monorepo/apps/ml-worker/artifacts" \
+            ml_worker "${CMD_ARGS[@]}"
+
+      - name: Upload training metrics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ml-worker-metrics-${{ github.run_id }}
+          path: apps/ml-worker/artifacts/metrics.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Dump geocoding-api logs on failure
+        if: failure()
+        working-directory: apps/geocoding-api
+        run: |
+          docker compose ps -a || true
+          docker compose logs --tail=150 || true
+
+      - name: Tear down containers
+        if: always()
+        run: |
+          (cd apps/ml-worker && docker compose down -v --remove-orphans) || true
+          (cd apps/geocoding-api && docker compose down -v --remove-orphans) || true
