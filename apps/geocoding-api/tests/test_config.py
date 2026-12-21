@@ -48,6 +48,18 @@ def test_settings_database_url_property():
     assert cfg.database_url == expected_url
 
 
+def test_settings_database_url_escapes_special_chars():
+    """Garante escape de caracteres especiais na senha ao construir database_url."""
+    cfg = Settings(
+        postgres_user="usr",
+        postgres_password="p@ss:word/1#2",
+        postgres_host="localhost",
+        postgres_port=5432,
+        postgres_db="geo",
+    )
+    assert "p%40ss%3Aword%2F1%232" in cfg.database_url
+
+
 def test_settings_env_override(monkeypatch: pytest.MonkeyPatch):
     """Valida a sobrescrita de configurações a partir de variáveis de ambiente."""
     monkeypatch.setenv("POSTGRES_HOST", "postgres.production.internal")
