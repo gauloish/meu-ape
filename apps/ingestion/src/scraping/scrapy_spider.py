@@ -171,7 +171,7 @@ class ZapListingSpider(scrapy.Spider):
             }
             new_ids = page_ids - self.known_ids
             new_urls = page_urls - self.known_urls
-            all_ids_known = bool(self.known_ids) and not new_ids
+            all_ids_known = bool(self.known_ids) and bool(page_ids) and not new_ids
             all_urls_known = bool(self.known_urls) and bool(page_urls) and not new_urls
             if (all_ids_known or all_urls_known) and page > 1:
                 logger.info(

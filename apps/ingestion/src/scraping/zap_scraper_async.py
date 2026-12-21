@@ -183,7 +183,7 @@ async def scrape_partition(
             }
             new_ids = page_ids - (known_ids or set())
             new_urls = page_urls - (known_urls or set())
-            all_ids_known = bool(known_ids) and not new_ids
+            all_ids_known = bool(known_ids) and bool(page_ids) and not new_ids
             all_urls_known = bool(known_urls) and bool(page_urls) and not new_urls
             if (all_ids_known or all_urls_known) and page > 1:
                 logger.info(
