@@ -317,7 +317,7 @@ wheels = [
 
 [[package]]
 name = "backend"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "apps/backend" }
 dependencies = [
     { name = "fastapi" },
@@ -1313,7 +1313,7 @@ http = [
 
 [[package]]
 name = "geocoding-api"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "apps/geocoding-api" }
 dependencies = [
     { name = "asyncpg" },
@@ -1354,7 +1354,7 @@ dev = [{ name = "pytest", specifier = ">=9.1.1" }]
 
 [[package]]
 name = "geocoding-client"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/geocoding-client" }
 dependencies = [
     { name = "httpx" },
@@ -1633,7 +1633,7 @@ wheels = [
 
 [[package]]
 name = "ingestion"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "apps/ingestion" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -1878,7 +1878,7 @@ wheels = [
 
 [[package]]
 name = "logging-config"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/logging-config" }
 dependencies = [
     { name = "loguru" },
@@ -2206,7 +2206,7 @@ wheels = [
 
 [[package]]
 name = "meu-ape"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -2240,7 +2240,7 @@ wheels = [
 
 [[package]]
 name = "ml-core"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/ml-core" }
 dependencies = [
     { name = "feature-engine" },
@@ -2275,7 +2275,7 @@ dev = [{ name = "pytest", specifier = ">=9.1.1" }]
 
 [[package]]
 name = "ml-worker"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "apps/ml-worker" }
 dependencies = [
     { name = "datasets" },
@@ -2484,7 +2484,7 @@ wheels = [
 
 [[package]]
 name = "notebooks"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "notebooks" }
 dependencies = [
     { name = "catboost" },
