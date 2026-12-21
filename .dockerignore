@@ -1,0 +1,28 @@
+# Controle de versão e ambientes virtuais
+.git
+.gitignore
+.venv
+**/.venv
+
+# Segredos e variáveis locais
+.env
+**/.env
+!**/.env.example
+
+# Caches e artefatos locais
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+**/.pytest_cache/
+.ruff_cache/
+**/.ruff_cache/
+.mypy_cache/
+artifacts/
+**/artifacts/
+
+# Dados locais, notebooks, testes e frontend não necessários nos builds Python
+data/
+notebooks/
+**/tests/
+apps/frontend/

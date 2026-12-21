@@ -8,11 +8,15 @@ services:
     ports:
       - "${PORT:-8000}:${PORT:-8000}"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
-      - HF_TOKEN=${HF_TOKEN:-hf_token_change_me}
+      - HF_TOKEN=${HF_TOKEN:-}
       - REPO_ID=${REPO_ID:-user/model_repo_name}
       - MODEL_FILENAME=${MODEL_FILENAME:-model.joblib}
       - HOST=${HOST:-0.0.0.0}
       - PORT=${PORT:-8000}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - CORS_ALLOW_CREDENTIALS=${CORS_ALLOW_CREDENTIALS:-false}
+      - RATE_LIMIT_PREDICT=${RATE_LIMIT_PREDICT:-60/minute}

@@ -7,14 +7,16 @@ services:
       dockerfile: apps/ml-worker/Dockerfile
     container_name: ml_worker
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
-      - GEO_API_KEY=${GEO_API_KEY:-geo_api_key_change_me}
-      - GEO_API_URL=${GEO_API_URL:-geo_api_url_change_me}
-      - TIMEOUT=${TIMEOUT:-15.0}
-      - MAX_RETRIES=${MAX_RETRIES:-5}
-      - BACKOFF_FACTOR=${BACKOFF_FACTOR:-2.0}
-      - HF_TOKEN=${HF_TOKEN:-hf_token_change_me}
+      - GEO_API_KEY=${GEO_API_KEY:-geocoding_ml_secret_key_change_me}
+      - GEO_API_URL=${GEO_API_URL:-http://host.docker.internal:8002}
+      - GEO_TIMEOUT=${GEO_TIMEOUT:-15.0}
+      - GEO_MAX_RETRIES=${GEO_MAX_RETRIES:-5}
+      - GEO_BACKOFF_FACTOR=${GEO_BACKOFF_FACTOR:-2.0}
+      - HF_TOKEN=${HF_TOKEN:-}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - N_TRIALS=${N_TRIALS:-20}
       - K_FOLDS=${K_FOLDS:-5}
       - DATASET_SOURCE=${DATASET_SOURCE:-user/dataset_repo_name}
