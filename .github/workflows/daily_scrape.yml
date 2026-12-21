@@ -1,8 +1,10 @@
 name: Ingestion, Price Index & HF Snapshot Sync
 
 on:
-  # Agendamento automático desativado devido ao bloqueio WAF/HTTP 403 em IPs de datacenter
-  # e às restrições dos Termos de Uso do portal contra coleta automatizada.
+  schedule:
+    # Executa todo dia 10 de cada mês às 06:17 UTC (03:17 BRT), janela de madrugada fora de pico
+    # No agendamento mensal executa apply-index (idempotente) + publish-snapshot (sem scraping bloqueado por WAF)
+    - cron: "17 6 10 * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -12,20 +14,52 @@ on:
         type: choice
         options:
           - apply-index
-          - daily-scrape
           - publish-snapshot
+          - daily-scrape
       publish_snapshot:
         description: "Publicar snapshot atualizado do PostgreSQL no Hugging Face Hub"
         required: false
         default: true
         type: boolean
 
+concurrency:
+  group: ingestion-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
 jobs:
   ingestion-sync:
     name: Ingestion, Price History & HF Dataset Snapshot
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
+      - name: Validate required secrets
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'apply-index' || inputs.mode }}
+          PUBLISH_SNAPSHOT: ${{ github.event_name == 'schedule' || inputs.publish_snapshot }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_DATASET_REPO_ID: ${{ secrets.HF_DATASET_REPO_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Secret obrigatória ausente: DATABASE_URL (sem ela o banco cairia em SQLite efêmero)."
+            exit 1
+          fi
+          if [ "$MODE" = "publish-snapshot" ] || [ "$PUBLISH_SNAPSHOT" = "true" ]; then
+            if [ -z "$HF_TOKEN" ]; then
+              echo "::error::Secret obrigatória ausente: HF_TOKEN (necessária para publicar o snapshot no Hugging Face Hub)."
+              exit 1
+            fi
+            if [ -z "$HF_DATASET_REPO_ID" ]; then
+              echo "::error::Secret obrigatória ausente: HF_DATASET_REPO_ID (repositório de dataset no Hugging Face Hub)."
+              exit 1
+            fi
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -46,20 +80,23 @@ jobs:
       - name: Run Ingestion Pipeline
         working-directory: apps/ingestion
         env:
+          MODE: ${{ github.event_name == 'schedule' && 'apply-index' || inputs.mode }}
+          PUBLISH_SNAPSHOT: ${{ github.event_name == 'schedule' || inputs.publish_snapshot }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_DATASET_REPO_ID: ${{ secrets.HF_DATASET_REPO_ID }}
         run: |
-          if [ "${{ inputs.mode }}" = "publish-snapshot" ]; then
+          set -euo pipefail
+          if [ "$MODE" = "publish-snapshot" ]; then
             uv run --frozen --package ingestion python main.py publish-snapshot
-          elif [ "${{ inputs.mode }}" = "apply-index" ]; then
+          elif [ "$MODE" = "apply-index" ]; then
             uv run --frozen --package ingestion python main.py apply-index
-            if [ "${{ inputs.publish_snapshot }}" = "true" ] && [ -n "$HF_TOKEN" ] && [ -n "$HF_DATASET_REPO_ID" ]; then
+            if [ "$PUBLISH_SNAPSHOT" = "true" ]; then
               uv run --frozen --package ingestion python main.py publish-snapshot
             fi
           else
             uv run --frozen --package ingestion python main.py daily-scrape --concurrency 1 --apply-fipezap
-            if [ "${{ inputs.publish_snapshot }}" = "true" ] && [ -n "$HF_TOKEN" ] && [ -n "$HF_DATASET_REPO_ID" ]; then
+            if [ "$PUBLISH_SNAPSHOT" = "true" ]; then
               uv run --frozen --package ingestion python main.py publish-snapshot
             fi
           fi

@@ -27,9 +27,9 @@ on:
         required: false
         default: true
         type: boolean
-  # Descomente para habilitar retreinamento agendado (ex.: todo dia 1º às 06:00 UTC / 03:00 BRT):
-  # schedule:
-  #   - cron: "0 6 1 * *"
+  schedule:
+    # Executa todo dia 10 de cada mês às 07:23 UTC (04:23 BRT) — ~1h após a atualização do snapshot HF
+    - cron: "23 7 10 * *"
 
 concurrency:
   group: ml-model-training
