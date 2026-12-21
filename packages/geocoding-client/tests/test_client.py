@@ -156,6 +156,38 @@ def test_handle_response_error_rate_limit_with_header():
         client._handle_response_error(mock_resp)
     assert exc_date.value.retry_after == 0.0
 
+    mock_resp.headers = {"Retry-After": "valor-invalido"}
+    with pytest.raises(RateLimitExceeded) as exc_invalid:
+        client._handle_response_error(mock_resp)
+    assert exc_invalid.value.retry_after is None
+
+
+def test_handle_response_error_non_dict_json():
+    """Valida fallback de mensagem quando a resposta JSON de erro é uma lista."""
+    mock_resp = MagicMock()
+    mock_resp.is_success = False
+    mock_resp.status_code = 500
+    mock_resp.json.return_value = ["erro 1", "erro 2"]
+    mock_resp.text = '["erro 1", "erro 2"]'
+
+    client = GeocodingClient()
+    with pytest.raises(ServerError) as exc_info:
+        client._handle_response_error(mock_resp)
+    assert '["erro 1", "erro 2"]' in str(exc_info.value)
+
+
+def test_compute_retry_wait_honors_and_caps_retry_after():
+    """Garante que _compute_retry_wait respeita Retry-After e aplica teto de 60s."""
+    client = GeocodingClient()
+
+    state_short = MagicMock()
+    state_short.outcome.exception.return_value = RateLimitExceeded(retry_after=7.5)
+    assert client._compute_retry_wait(state_short) == 7.5
+
+    state_capped = MagicMock()
+    state_capped.outcome.exception.return_value = RateLimitExceeded(retry_after=180.0)
+    assert client._compute_retry_wait(state_capped) == 60.0
+
 
 @pytest.mark.anyio
 async def test_request_with_backoff_connection_error():
@@ -214,6 +246,34 @@ async def test_health_check_degraded_503():
 
     assert health.status == "degraded"
     assert health.database is False
+
+
+@pytest.mark.anyio
+async def test_health_check_connection_and_invalid_json_errors():
+    """Garante mapeamento de falhas de rede e JSON inválido em health_check."""
+    mock_httpx = AsyncMock()
+    mock_httpx.get = AsyncMock(side_effect=httpx.ConnectError("Sem rede"))
+    client = GeocodingClient(http_client=mock_httpx)
+
+    with pytest.raises(HTTPConnectionError):
+        await client.health_check()
+
+    bad_resp = MagicMock()
+    bad_resp.status_code = 200
+    bad_resp.json.side_effect = ValueError("JSON quebrado")
+    mock_httpx.get = AsyncMock(return_value=bad_resp)
+
+    with pytest.raises(GeoAPIError, match="Resposta inválida"):
+        await client.health_check()
+
+    err_500 = MagicMock()
+    err_500.is_success = False
+    err_500.status_code = 500
+    err_500.json.return_value = {"detail": "Erro interno"}
+    mock_httpx.get = AsyncMock(return_value=err_500)
+
+    with pytest.raises(ServerError):
+        await client.health_check()
 
 
 @pytest.mark.anyio
@@ -282,6 +342,45 @@ async def test_batch_geocode_propagates_authentication_error():
     client = GeocodingClient(http_client=mock_httpx)
     with pytest.raises(AuthenticationError):
         await client.batch_geocode(["Endereço 1"])
+
+
+@pytest.mark.anyio
+async def test_batch_geocode_splits_into_chunks_of_100():
+    """Valida o particionamento automático de 105 endereços em dois sub-lotes (100 + 5)."""
+    sent_sizes: list[int] = []
+
+    async def _fake_request(method: str, url: str, **kwargs):
+        chunk = kwargs["json"]["addresses"]
+        sent_sizes.append(len(chunk))
+        resp = MagicMock()
+        resp.is_success = True
+        resp.status_code = 200
+        resp.json.return_value = {
+            "results": [
+                {
+                    "source": "cache",
+                    "data": {
+                        "place_id": str(idx),
+                        "address": addr,
+                        "latitude": -16.68,
+                        "longitude": -49.25,
+                        "formatted_address": addr,
+                    },
+                }
+                for idx, addr in enumerate(chunk)
+            ]
+        }
+        return resp
+
+    mock_httpx = AsyncMock()
+    mock_httpx.request = AsyncMock(side_effect=_fake_request)
+
+    client = GeocodingClient(http_client=mock_httpx)
+    addresses = [f"Rua {i}, Goiânia" for i in range(105)]
+    res = await client.batch_geocode(addresses)
+
+    assert sent_sizes == [100, 5]
+    assert len(res.results) == 105
 
 
 @pytest.mark.anyio
@@ -358,6 +457,22 @@ async def test_batch_reverse_geocode_empty():
 
 
 @pytest.mark.anyio
+async def test_batch_reverse_geocode_propagates_authentication_error():
+    """Garante que HTTP 401 não é silenciado em batch_reverse_geocode."""
+    resp_401 = MagicMock()
+    resp_401.is_success = False
+    resp_401.status_code = 401
+    resp_401.json.return_value = {"detail": "Chave inválida"}
+
+    mock_httpx = AsyncMock()
+    mock_httpx.request = AsyncMock(return_value=resp_401)
+
+    client = GeocodingClient(http_client=mock_httpx)
+    with pytest.raises(AuthenticationError):
+        await client.batch_reverse_geocode([(-16.68, -49.25)])
+
+
+@pytest.mark.anyio
 async def test_batch_reverse_geocode_failure_fallback():
     """Garante fallback para source='error' em falha no sub-lote reverso."""
     mock_httpx = AsyncMock()
@@ -394,3 +509,52 @@ def test_sync_methods_wrappers():
         mock_batch_rev.return_value = MagicMock()
         client.batch_reverse_geocode_sync([(-16.68, -49.25)])
         mock_batch_rev.assert_called_once_with([(-16.68, -49.25)])
+
+
+def test_consecutive_sync_calls_with_real_mock_transport():
+    """Garante que chamadas *_sync consecutivas não falham com Event loop is closed."""
+    call_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        assert request.headers["X-API-Key"] == VALID_KEY
+        if request.url.path == "/geocoding/search":
+            addr = request.url.params["address"]
+            return httpx.Response(
+                200,
+                json={
+                    "source": "cache",
+                    "data": {
+                        "place_id": str(call_count),
+                        "address": addr,
+                        "latitude": -16.68,
+                        "longitude": -49.25,
+                        "formatted_address": addr,
+                    },
+                },
+            )
+        return httpx.Response(404, json={"detail": "Not found"})
+
+    transport = httpx.MockTransport(handler)
+    with (
+        GeocodingClient(api_key=VALID_KEY) as client,
+        patch.object(
+            client,
+            "_create_http_client",
+            side_effect=lambda: httpx.AsyncClient(
+                base_url=client.base_url,
+                headers=client._headers,
+                transport=transport,
+            ),
+        ),
+    ):
+        client._http_client = client._create_http_client()
+
+        r1 = client.geocode_sync("Avenida 85, Goiânia")
+        r2 = client.geocode_sync("Avenida T-63, Goiânia")
+
+        assert r1.data is not None and r1.data.address == "Avenida 85, Goiânia"
+        assert r2.data is not None and r2.data.address == "Avenida T-63, Goiânia"
+        assert call_count == 2
+        assert client._http_client.is_closed
