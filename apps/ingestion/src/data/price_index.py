@@ -1,19 +1,15 @@
-"""Public FipeZAP real estate price index module for Goiânia (GO).
+"""Módulo do índice público FipeZAP de preços imobiliários para Goiânia (GO).
 
-Provides a legitimate, public-data mechanism to keep the Goiânia property base
-(9,267 listings) updated for real estate inflation when automated portal scraping
-is restricted by contractual terms or edge WAF blocks (HTTP 403/429).
+Fornece atualização monetária transparente baseada na série mensal do Índice FipeZAP
+e resolução independente de CWD para os datasets locais de fallback no monorepo.
 """
 
-import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
 
-logger = logging.getLogger(__name__)
-
-# Monthly percentage variation (%) of the public FipeZAP Residential Sale Index for Goiânia.
+# Variação percentual mensal (%) do Índice FipeZAP de Venda Residencial em Goiânia.
 FIPEZAP_GOIANIA_MONTHLY_PCT: dict[str, float] = {
     "2025-01": 1.12,
     "2025-02": 0.98,
@@ -32,37 +28,66 @@ FIPEZAP_GOIANIA_MONTHLY_PCT: dict[str, float] = {
     "2026-03": 0.83,
 }
 
+_APP_ROOT = Path(__file__).resolve().parents[2]
+_MONOREPO_ROOT = Path(__file__).resolve().parents[4]
+
 DEFAULT_FALLBACK_CANDIDATES: tuple[Path, ...] = (
     Path("data/processed/zap_dataset_deduplicated.csv"),
     Path("data/raw/zap_dataset.csv"),
+    _APP_ROOT / "data/processed/zap_dataset_deduplicated.csv",
+    _APP_ROOT / "data/raw/zap_dataset.csv",
+    _MONOREPO_ROOT / "data/processed/zap_dataset_deduplicated.csv",
+    _MONOREPO_ROOT / "data/raw/zap_dataset.csv",
 )
+
+
+def resolve_reference_months(months: list[str] | None = None) -> list[str]:
+    """Resolve e valida os meses de referência na série FipeZAP Goiânia.
+
+    Args:
+        months (list[str] | None, optional): Lista de chaves ``YYYY-MM``.
+            Quando None, retorna uma lista contendo o último mês disponível.
+
+    Returns:
+        list[str]: Lista validada de chaves ``YYYY-MM``.
+
+    Raises:
+        ValueError: Se algum mês solicitado não existir em ``FIPEZAP_GOIANIA_MONTHLY_PCT``.
+    """
+    if months is None:
+        return [max(FIPEZAP_GOIANIA_MONTHLY_PCT.keys())]
+
+    unknown = [m for m in months if m not in FIPEZAP_GOIANIA_MONTHLY_PCT]
+    if unknown:
+        raise ValueError(
+            f"Meses desconhecidos na série FipeZAP Goiânia: {', '.join(unknown)}"
+        )
+    return list(months)
 
 
 def compute_cumulative_factor(
     months: list[str] | None = None,
     custom_rates_pct: list[float] | None = None,
 ) -> float:
-    """Calculate the compounded multiplicative price adjustment factor.
+    """Calcula o fator multiplicativo composto de reajuste monetário.
 
     Args:
-        months: Optional list of ``YYYY-MM`` keys from ``FIPEZAP_GOIANIA_MONTHLY_PCT``.
-            If None and ``custom_rates_pct`` is None, uses the latest available month.
-        custom_rates_pct: Optional explicit list of percentage variations (e.g. ``[0.85, 1.10]``).
+        months (list[str] | None, optional): Lista de meses ``YYYY-MM`` da série FipeZAP.
+            Quando omitido junto com ``custom_rates_pct``, utiliza o mês mais recente.
+        custom_rates_pct (list[float] | None, optional): Lista explícita de variações
+            percentuais (ex.: ``[0.85, 1.10]``).
 
     Returns:
-        Compounded multiplicative factor (e.g., ``1.0083`` for ``+0.83%``).
+        float: Fator multiplicativo composto arredondado em 6 casas (ex.: ``1.0083``).
+
+    Raises:
+        ValueError: Se ``months`` contiver chaves inexistentes na série.
     """
     if custom_rates_pct is not None:
         rates = custom_rates_pct
-    elif months is not None:
-        rates = [
-            FIPEZAP_GOIANIA_MONTHLY_PCT[m]
-            for m in months
-            if m in FIPEZAP_GOIANIA_MONTHLY_PCT
-        ]
     else:
-        latest_month = max(FIPEZAP_GOIANIA_MONTHLY_PCT.keys())
-        rates = [FIPEZAP_GOIANIA_MONTHLY_PCT[latest_month]]
+        resolved_months = resolve_reference_months(months)
+        rates = [FIPEZAP_GOIANIA_MONTHLY_PCT[m] for m in resolved_months]
 
     factor = 1.0
     for pct in rates:
@@ -71,14 +96,14 @@ def compute_cumulative_factor(
 
 
 def apply_fipezap_to_dataframe(df: pd.DataFrame, factor: float) -> pd.DataFrame:
-    """Apply a multiplicative price index factor to the ``preco`` column of a DataFrame.
+    """Aplica o fator multiplicativo FipeZAP à coluna ``preco`` de um DataFrame.
 
     Args:
-        df: Listings DataFrame containing a ``preco`` column.
-        factor: Multiplicative adjustment factor.
+        df (pd.DataFrame): DataFrame contendo a coluna ``preco``.
+        factor (float): Fator multiplicativo de correção.
 
     Returns:
-        Copy of the DataFrame with adjusted ``preco`` and updated ``scraped_at``.
+        pd.DataFrame: Cópia do DataFrame com ``preco`` reajustado e ``scraped_at`` atualizado.
     """
     result = df.copy()
     if "preco" in result.columns:
@@ -89,13 +114,16 @@ def apply_fipezap_to_dataframe(df: pd.DataFrame, factor: float) -> pd.DataFrame:
 
 
 def resolve_fallback_dataset(explicit_path: Path | None = None) -> Path | None:
-    """Locate an existing local Goiânia CSV dataset when live scraping is unavailable.
+    """Localiza um CSV local existente de Goiânia quando o scraping ao vivo está indisponível.
+
+    Busca primeiro no caminho explícito informado, depois relativo ao diretório atual,
+    ao diretório da aplicação e à raiz do monorepo.
 
     Args:
-        explicit_path: Optional explicit CSV path configured by the caller.
+        explicit_path (Path | None, optional): Caminho explícito de fallback.
 
     Returns:
-        Path to an existing fallback CSV dataset, or None if not found.
+        Path | None: Caminho do primeiro arquivo CSV não vazio encontrado, ou ``None``.
     """
     if explicit_path is not None:
         candidate = Path(explicit_path)

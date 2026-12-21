@@ -41,13 +41,16 @@ def _normalise_text(series: pd.Series) -> pd.Series:
 
 
 def _make_physical_signature(row: pd.Series) -> str:
-    """Generate a canonical signature string for physical property matching.
+    """Gera uma assinatura canônica para deduplicação de imóveis físicos.
+
+    Quando área e preço estão ambos ausentes (registros incompletos), incorpora
+    o identificador do registro para impedir colisão entre anúncios distintos.
 
     Args:
-        row: Pandas DataFrame row containing property attributes.
+        row (pd.Series): Linha do DataFrame contendo os atributos normalizados do imóvel.
 
     Returns:
-        Canonical string representing the physical asset.
+        str: Assinatura canônica do ativo físico.
     """
     if (
         row["rua_norm"]
@@ -60,6 +63,9 @@ def _make_physical_signature(row: pd.Series) -> str:
             f"|Q:{row['quartos_clean']}"
             f"|P:{row['preco_round']}"
         )
+    if pd.isna(row["area_round"]) and pd.isna(row["preco_round"]):
+        fallback_key = row.get("id_norm") or row.name
+        return f"INCOMPLETE:{fallback_key}"
     return (
         f"B:{row['bairro_norm']}"
         f"|T:{row['tipo_norm']}"

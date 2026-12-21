@@ -55,6 +55,7 @@ class CheckpointStore:
         self.seen_ids: set[str] = set()
         self.seen_urls: set[str] = set()
         self._partition_state: dict[str, dict[str, Any]] = {}
+        self._columns: list[str] | None = None
 
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
         self._load_existing_ids()
@@ -226,6 +227,7 @@ class CheckpointStore:
             return
         try:
             df = pd.read_csv(self.output_path, low_memory=False)
+            self._columns = list(df.columns)
             if "id" in df.columns:
                 self.seen_ids = set(df["id"].dropna().astype(str).tolist())
             if "url" in df.columns:
@@ -253,10 +255,14 @@ class CheckpointStore:
             logger.warning("Could not load checkpoint state file: %s", exc)
 
     def _write_to_disk(self) -> None:
-        """Append buffered records to the target CSV file and reset buffer."""
+        """Grava em anexo o buffer no CSV mantendo esquema fixo de colunas e limpa o buffer."""
         if not self._buffer:
             return
         df_new = pd.DataFrame(self._buffer)
+        if self._columns is None:
+            self._columns = list(df_new.columns)
+        else:
+            df_new = df_new.reindex(columns=self._columns)
         file_exists = self.output_path.exists()
         df_new.to_csv(
             self.output_path,
@@ -266,7 +272,7 @@ class CheckpointStore:
             encoding="utf-8",
         )
         logger.info(
-            "Checkpoint saved: +%d new listings (Total accumulated: %d).",
+            "Checkpoint salvo: +%d novos anúncios (Total acumulado: %d).",
             len(self._buffer),
             self.total_seen,
         )
