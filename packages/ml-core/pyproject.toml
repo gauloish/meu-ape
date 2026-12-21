@@ -1,6 +1,6 @@
 [project]
 name = "ml-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "Pacote core de Machine Learning para limpeza, extração de características e transformadores de dados imobiliários"
 readme = "README.md"
 authors = [
