@@ -107,7 +107,7 @@ async def test_client_header_injection():
     ],
 )
 def test_handle_response_error_status_codes(
-    status_code: int, expected_exception: type[Exception]
+    status_code: int, expected_exception: type[GeoAPIError]
 ):
     """Testa mapeamento dos códigos de status HTTP para exceções tipadas."""
     mock_resp = MagicMock()
@@ -138,7 +138,7 @@ def test_handle_response_error_non_json():
 
 
 def test_handle_response_error_rate_limit_with_header():
-    """Testa extração do cabeçalho Retry-After em RateLimitExceeded (429)."""
+    """Testa extração do cabeçalho Retry-After (numérico e HTTP-date) em RateLimitExceeded (429)."""
     mock_resp = MagicMock()
     mock_resp.is_success = False
     mock_resp.status_code = 429
@@ -150,6 +150,11 @@ def test_handle_response_error_rate_limit_with_header():
         client._handle_response_error(mock_resp)
 
     assert exc_info.value.retry_after == 12.5
+
+    mock_resp.headers = {"Retry-After": "Wed, 21 Oct 2020 07:28:00 GMT"}
+    with pytest.raises(RateLimitExceeded) as exc_date:
+        client._handle_response_error(mock_resp)
+    assert exc_date.value.retry_after == 0.0
 
 
 @pytest.mark.anyio
@@ -261,6 +266,22 @@ async def test_batch_geocode_empty():
     res = await client.batch_geocode([])
     assert len(res.results) == 0
     mock_httpx.request.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_batch_geocode_propagates_authentication_error():
+    """Garante que HTTP 401 (AuthenticationError) não é silenciado em batch_geocode."""
+    resp_401 = MagicMock()
+    resp_401.is_success = False
+    resp_401.status_code = 401
+    resp_401.json.return_value = {"detail": "Chave inválida"}
+
+    mock_httpx = AsyncMock()
+    mock_httpx.request = AsyncMock(return_value=resp_401)
+
+    client = GeocodingClient(http_client=mock_httpx)
+    with pytest.raises(AuthenticationError):
+        await client.batch_geocode(["Endereço 1"])
 
 
 @pytest.mark.anyio
