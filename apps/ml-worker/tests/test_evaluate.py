@@ -5,9 +5,10 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
-from evaluation.evaluate import compute_metrics, evaluate_pipeline
 from ml_core.estimators import RegressionMetrics
 from ml_core.pipelines import FeatureGroups
+
+from src.evaluation.evaluate import compute_metrics, evaluate_pipeline
 
 
 @pytest.fixture
@@ -81,12 +82,12 @@ def test_evaluate_pipeline_with_mocks(synthetic_data):
 
     with (
         patch(
-            "evaluation.evaluate.optimize_hyperparameters",
+            "src.evaluation.evaluate.optimize_hyperparameters",
             return_value=({"model__max_depth": 3}, 35000.0),
         ),
-        patch("evaluation.evaluate.create_training_pipeline") as mock_pipeline_cls,
+        patch("src.evaluation.evaluate.create_training_pipeline") as mock_pipeline_cls,
         patch(
-            "evaluation.evaluate.calculate_regression_metrics",
+            "src.evaluation.evaluate.calculate_regression_metrics",
             return_value=mock_metrics,
         ),
     ):
