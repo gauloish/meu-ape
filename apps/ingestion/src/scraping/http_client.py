@@ -6,6 +6,7 @@ diagnóstico de bloqueios HTTP 403/429 sem evasão anti-bot ou falsificação de
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import random
 import threading
@@ -40,12 +41,21 @@ class SyncHttpClient:
 
     def __init__(self) -> None:
         """Inicializa o cliente HTTP síncrono com armazenamento por thread."""
-        self.last_status_code: int | None = None
         self.blocked_count: int = 0
         self.rate_limited_count: int = 0
         self._stats_lock = threading.Lock()
         self._thread_local = threading.local()
+        self._thread_local.last_status_code = None
         self._thread_local.session = self._build_session()
+
+    @property
+    def last_status_code(self) -> int | None:
+        """Retorna o último código HTTP observado na thread atual."""
+        return getattr(self._thread_local, "last_status_code", None)
+
+    @last_status_code.setter
+    def last_status_code(self, value: int | None) -> None:
+        self._thread_local.last_status_code = value
 
     @property
     def _session(self) -> Any:
@@ -62,9 +72,8 @@ class SyncHttpClient:
 
     @property
     def is_blocked(self) -> bool:
-        """Retorna True se a última resposta HTTP registrada foi bloqueio (403 ou 429)."""
-        with self._stats_lock:
-            return self.last_status_code in (403, 429)
+        """Retorna True se a última resposta HTTP da thread atual foi bloqueio (403 ou 429)."""
+        return self.last_status_code in (403, 429)
 
     def get(self, url: str) -> str:
         """Obtém o conteúdo HTML de uma URL com retentativas e backoff.
@@ -82,8 +91,7 @@ class SyncHttpClient:
             try:
                 resp = self._session.get(url, timeout=12)
 
-                with self._stats_lock:
-                    self.last_status_code = resp.status_code
+                self.last_status_code = resp.status_code
 
                 if resp.status_code == 200:
                     return resp.text
@@ -102,7 +110,8 @@ class SyncHttpClient:
                         attempt,
                         self.MAX_RETRIES,
                     )
-                    time.sleep(wait)
+                    if attempt < self.MAX_RETRIES:
+                        time.sleep(wait)
                     continue
 
                 if resp.status_code == 403:
@@ -114,7 +123,8 @@ class SyncHttpClient:
                         attempt,
                         self.MAX_RETRIES,
                     )
-                    time.sleep(random.uniform(2.0, 4.0))
+                    if attempt < self.MAX_RETRIES:
+                        time.sleep(random.uniform(2.0, 4.0))
                     continue
 
                 logger.warning(
@@ -171,13 +181,24 @@ class AsyncHttpClient:
         self._session: Any = None
         self._lock = asyncio.Lock()
         self._warmed = False
-        self.last_status_code: int | None = None
+        self._last_status_var: contextvars.ContextVar[int | None] = (
+            contextvars.ContextVar(f"async_http_last_status_{id(self)}", default=None)
+        )
         self.blocked_count: int = 0
         self.rate_limited_count: int = 0
 
     @property
+    def last_status_code(self) -> int | None:
+        """Retorna o último código HTTP observado na tarefa assíncrona atual."""
+        return self._last_status_var.get()
+
+    @last_status_code.setter
+    def last_status_code(self, value: int | None) -> None:
+        self._last_status_var.set(value)
+
+    @property
     def is_blocked(self) -> bool:
-        """Retorna True se a última resposta HTTP registrada foi bloqueio (403 ou 429)."""
+        """Retorna True se a última resposta HTTP da tarefa atual foi bloqueio (403 ou 429)."""
         return self.last_status_code in (403, 429)
 
     async def __aenter__(self) -> Self:
@@ -203,7 +224,8 @@ class AsyncHttpClient:
             return
         try:
             resp = await session.get(BASE_URL, headers=DEFAULT_HEADERS, timeout=15)
-            self.last_status_code = resp.status_code
+            if self.last_status_code not in (403, 429):
+                self.last_status_code = resp.status_code
             if resp.status_code == 200:
                 self._warmed = True
                 logger.debug(
@@ -272,7 +294,8 @@ class AsyncHttpClient:
                             self.MAX_RETRIES,
                             wait,
                         )
-                        await asyncio.sleep(wait)
+                        if attempt < self.MAX_RETRIES:
+                            await asyncio.sleep(wait)
                         continue
                     if resp.status_code == 403:
                         self.blocked_count += 1
@@ -282,8 +305,9 @@ class AsyncHttpClient:
                             attempt,
                             self.MAX_RETRIES,
                         )
-                        await self._reset_session()
-                        await asyncio.sleep(random.uniform(2.5, 4.0))
+                        if attempt < self.MAX_RETRIES:
+                            await self._reset_session()
+                            await asyncio.sleep(random.uniform(2.5, 4.0))
                         continue
 
                     logger.warning(
