@@ -1,15 +1,16 @@
-"""HTTP client abstraction for the Zap Imóveis scraping pipeline.
+"""Abstração de clientes HTTP síncrono e assíncrono para o pipeline de ingestão.
 
-Provides synchronous and asynchronous HTTP clients with standard headers,
-rate-limiting backoff mechanisms, and diagnostic tracking of HTTP 403/429
-access blocks without anti-bot or TLS fingerprint evasion.
+Fornece clientes com cabeçalhos padrão, backoff exponencial em HTTP 429 e
+diagnóstico de bloqueios HTTP 403/429 sem evasão anti-bot ou falsificação de TLS.
 """
 
 import asyncio
+import contextlib
 import logging
 import random
+import threading
 import time
-from typing import Self
+from typing import Any, Self
 
 try:
     from curl_cffi import requests as cffi_requests
@@ -17,6 +18,8 @@ try:
 
     HAS_CURL_CFFI = True
 except ImportError:
+    cffi_requests = None  # type: ignore[assignment]
+    AsyncSession = None  # type: ignore[assignment, misc]
     HAS_CURL_CFFI = False
 
 import requests as stdlib_requests
@@ -27,53 +30,68 @@ logger = logging.getLogger(__name__)
 
 
 class SyncHttpClient:
-    """Thread-safe synchronous HTTP client with retry and block diagnostics.
+    """Cliente HTTP síncrono thread-safe com retentativas e diagnóstico de bloqueio.
 
-    Handles exponential backoff for HTTP 429 status codes and records
-    transport-layer HTTP 403/429 blocks.
+    Mantém uma sessão isolada por thread via ``threading.local`` e protege os
+    contadores compartilhados com ``threading.Lock``.
     """
 
     MAX_RETRIES = 3
 
     def __init__(self) -> None:
-        """Initialize the synchronous HTTP client session."""
+        """Inicializa o cliente HTTP síncrono com armazenamento por thread."""
         self.last_status_code: int | None = None
         self.blocked_count: int = 0
         self.rate_limited_count: int = 0
-        self._session = self._build_session()
+        self._stats_lock = threading.Lock()
+        self._thread_local = threading.local()
+        self._thread_local.session = self._build_session()
+
+    @property
+    def _session(self) -> Any:
+        """Retorna a sessão HTTP pertencente à thread atual, criando-a sob demanda."""
+        session = getattr(self._thread_local, "session", None)
+        if session is None:
+            session = self._build_session()
+            self._thread_local.session = session
+        return session
+
+    @_session.setter
+    def _session(self, value: Any) -> None:
+        self._thread_local.session = value
 
     @property
     def is_blocked(self) -> bool:
-        """Return True if the last HTTP response was blocked (403 or 429)."""
-        return self.last_status_code in (403, 429)
+        """Retorna True se a última resposta HTTP registrada foi bloqueio (403 ou 429)."""
+        with self._stats_lock:
+            return self.last_status_code in (403, 429)
 
     def get(self, url: str) -> str:
-        """Fetch content from the target URL.
+        """Obtém o conteúdo HTML de uma URL com retentativas e backoff.
 
         Args:
-            url: Target URL to retrieve.
+            url (str): URL alvo da consulta.
 
         Returns:
-            Raw response HTML content as string, or empty string on failure.
+            str: Corpo HTML retornado em HTTP 200 ou string vazia em caso de falha.
         """
         for attempt in range(1, self.MAX_RETRIES + 1):
             if attempt > 1:
                 self._session = self._build_session()
 
             try:
-                if HAS_CURL_CFFI:
-                    resp = self._session.get(url, timeout=12)
-                else:
-                    resp = stdlib_requests.get(url, headers=DEFAULT_HEADERS, timeout=12)
+                resp = self._session.get(url, timeout=12)
 
-                self.last_status_code = resp.status_code
+                with self._stats_lock:
+                    self.last_status_code = resp.status_code
 
                 if resp.status_code == 200:
                     return resp.text
                 if resp.status_code in (404, 410):
                     return ""
                 if resp.status_code == 429:
-                    self.rate_limited_count += 1
+                    with self._stats_lock:
+                        self.rate_limited_count += 1
                     wait = min(
                         45.0, 8.0 * (1.5 ** (attempt - 1)) + random.uniform(1.0, 3.0)
                     )
@@ -88,7 +106,8 @@ class SyncHttpClient:
                     continue
 
                 if resp.status_code == 403:
-                    self.blocked_count += 1
+                    with self._stats_lock:
+                        self.blocked_count += 1
                     logger.warning(
                         "[HTTP Transport Block] HTTP 403 Forbidden (WAF/Edge) for %s (attempt %d/%d).",
                         url,
@@ -125,9 +144,9 @@ class SyncHttpClient:
 
         return ""
 
-    def _build_session(self):
-        """Construct a standard HTTP session without fingerprint spoofing."""
-        if HAS_CURL_CFFI:
+    def _build_session(self) -> Any:
+        """Constrói uma sessão HTTP padrão sem falsificação de fingerprint."""
+        if HAS_CURL_CFFI and cffi_requests is not None:
             return cffi_requests.Session(headers=DEFAULT_HEADERS)
         session = stdlib_requests.Session()
         session.headers.update(DEFAULT_HEADERS)
@@ -135,22 +154,21 @@ class SyncHttpClient:
 
 
 class AsyncHttpClient:
-    """Asynchronous HTTP client supporting concurrency control via Semaphore.
+    """Cliente HTTP assíncrono com controle de concorrência por semáforo.
 
-    Uses standard HTTP sessions without anti-bot or TLS fingerprint spoofing
-    and tracks transport-layer HTTP 403/429 responses.
+    Registra estatísticas de bloqueio HTTP 403/429 sem técnicas de evasão anti-bot.
     """
 
     MAX_RETRIES = 3
 
     def __init__(self, semaphore: asyncio.Semaphore) -> None:
-        """Initialize the asynchronous HTTP client.
+        """Inicializa o cliente HTTP assíncrono.
 
         Args:
-            semaphore: Concurrency limiter to cap simultaneous HTTP connections.
+            semaphore (asyncio.Semaphore): Limitador de conexões HTTP simultâneas.
         """
         self.semaphore = semaphore
-        self._session: AsyncSession | None = None
+        self._session: Any = None
         self._lock = asyncio.Lock()
         self._warmed = False
         self.last_status_code: int | None = None
@@ -159,37 +177,38 @@ class AsyncHttpClient:
 
     @property
     def is_blocked(self) -> bool:
-        """Return True if the last HTTP response was blocked (403 or 429)."""
+        """Retorna True se a última resposta HTTP registrada foi bloqueio (403 ou 429)."""
         return self.last_status_code in (403, 429)
 
     async def __aenter__(self) -> Self:
-        """Enter the async context manager and instantiate AsyncSession."""
+        """Entra no contexto assíncrono instanciando e validando a ``AsyncSession``."""
+        if AsyncSession is None:
+            raise RuntimeError(
+                "Dependência 'curl-cffi' não instalada para execução assíncrona."
+            )
         self._session = AsyncSession(headers=DEFAULT_HEADERS)
         await self._warmup_session()
         return self
 
-    async def __aexit__(self, *_) -> None:
-        """Exit the async context manager and close active AsyncSession."""
+    async def __aexit__(self, *_: object) -> None:
+        """Encerra o contexto assíncrono fechando a ``AsyncSession`` ativa."""
         if self._session:
-            try:
+            with contextlib.suppress(Exception):
                 await self._session.close()
-            except Exception:  # noqa: BLE001, S110
-                pass
 
     async def _warmup_session(self) -> None:
-        """Perform an initial connectivity check against BASE_URL."""
-        if not self._session:
+        """Executa verificação inicial de conectividade contra ``BASE_URL``."""
+        session = self._session
+        if not session:
             return
         try:
-            resp = await self._session.get(
-                BASE_URL, headers=DEFAULT_HEADERS, timeout=15
-            )
+            resp = await session.get(BASE_URL, headers=DEFAULT_HEADERS, timeout=15)
             self.last_status_code = resp.status_code
             if resp.status_code == 200:
                 self._warmed = True
                 logger.debug(
                     "Session connectivity verified with %d cookies.",
-                    len(self._session.cookies),
+                    len(session.cookies),
                 )
             elif resp.status_code in (403, 429):
                 self.blocked_count += int(resp.status_code == 403)
@@ -203,37 +222,37 @@ class AsyncHttpClient:
             logger.warning("Session connectivity check failed: %s", exc)
 
     async def _reset_session(self) -> None:
-        """Close existing session and recreate a fresh AsyncSession."""
+        """Substitui a sessão ativa por uma nova ``AsyncSession`` de forma serializada."""
+        if AsyncSession is None:
+            return
         async with self._lock:
-            if self._session:
-                try:
-                    await self._session.close()
-                except Exception:  # noqa: BLE001, S110
-                    pass
+            old_session = self._session
             self._session = AsyncSession(headers=DEFAULT_HEADERS)
+            if old_session:
+                with contextlib.suppress(Exception):
+                    await old_session.close()
             await self._warmup_session()
 
     async def get(self, url: str, label: str = "") -> str:
-        """Fetch content asynchronously from the target URL.
+        """Obtém conteúdo HTML de forma assíncrona com controle de concorrência e backoff.
 
         Args:
-            url: Target URL to retrieve.
-            label: Contextual label used for logging partition status.
+            url (str): URL alvo da requisição.
+            label (str, optional): Rótulo contextual da partição para logs. Padrão é ``""``.
 
         Returns:
-            Raw response HTML content as string, or empty string on failure.
+            str: Corpo HTML em caso de HTTP 200, ou string vazia em falha/bloqueio.
         """
         async with self.semaphore:
             await asyncio.sleep(random.uniform(1.2, 2.8))
 
             for attempt in range(1, self.MAX_RETRIES + 1):
                 try:
-                    assert self._session is not None, (
+                    session = self._session
+                    assert session is not None, (
                         "AsyncHttpClient must be used as async context manager"
                     )
-                    resp = await self._session.get(
-                        url, headers=DEFAULT_HEADERS, timeout=15
-                    )
+                    resp = await session.get(url, headers=DEFAULT_HEADERS, timeout=15)
                     self.last_status_code = resp.status_code
 
                     if resp.status_code == 200:

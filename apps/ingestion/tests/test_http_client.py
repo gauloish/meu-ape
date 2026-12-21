@@ -60,7 +60,7 @@ def _async_client(
 ) -> tuple[AsyncHttpClient, list]:
     """Cria um AsyncHttpClient com sessão injetada e registra os resets de sessão."""
     client = AsyncHttpClient(semaphore=asyncio.Semaphore(1))
-    client._session = session  # ty: ignore[invalid-assignment]
+    client._session = session
     resets: list = []
 
     async def _fake_reset() -> None:
