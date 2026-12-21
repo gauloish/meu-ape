@@ -1,10 +1,11 @@
 """Testes unitários para o pacote logging-config."""
 
-import io
 from unittest.mock import patch
 
-from logging_config import config_logger
+import pytest
 from loguru import logger
+
+from logging_config import config_logger
 
 
 def test_config_logger_levels_and_colors():
@@ -18,23 +19,35 @@ def test_config_logger_levels_and_colors():
     assert logger.level("CRITICAL").color == "<red><bold>"
 
 
-def test_config_logger_output_formatting():
-    """Valida a formatação da mensagem de log no stdout."""
-    # Redireciona stdout temporariamente para capturar o log formatado
-    stream = io.StringIO()
-    logger.remove()
+def test_config_logger_output_formatting_and_level(
+    capsys: pytest.CaptureFixture[str],
+):
+    """Valida formatação real no stdout e filtragem pelo parâmetro level."""
+    config_logger(level="WARNING")
 
+    logger.info("Mensagem ignorada")
+    logger.warning("Mensagem de alerta")
+    captured = capsys.readouterr()
+
+    assert "Mensagem ignorada" not in captured.out
+    assert "Mensagem de alerta" in captured.out
+    assert "WARNING" in captured.out
+
+
+def test_config_logger_reads_log_level_env(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """Garante que config_logger respeita a variável de ambiente LOG_LEVEL."""
+    monkeypatch.setenv("LOG_LEVEL", "ERROR")
     config_logger()
-    handler_id = logger.add(
-        sink=stream, format="[ {name}:{function} ] [ {level} ] {message}"
-    )
 
-    logger.info("Mensagem de teste de log")
-    output = stream.getvalue()
+    logger.warning("Aviso filtrado")
+    logger.error("Erro visível")
+    captured = capsys.readouterr()
 
-    assert "Mensagem de teste de log" in output
-    assert "INFO" in output
-    logger.remove(handler_id)
+    assert "Aviso filtrado" not in captured.out
+    assert "Erro visível" in captured.out
 
 
 def test_config_logger_resets_handlers():
@@ -44,14 +57,12 @@ def test_config_logger_resets_handlers():
         mock_remove.assert_called_once()
 
 
-def test_config_logger_idempotence():
-    """Garante que chamadas sucessivas de config_logger não geram múltiplos sinks duplicados."""
-    config_logger()
-    config_logger()
+def test_config_logger_idempotence(capsys: pytest.CaptureFixture[str]):
+    """Garante que chamadas sucessivas de config_logger não geram saídas duplicadas."""
+    config_logger(level="INFO")
+    config_logger(level="INFO")
 
-    stream = io.StringIO()
-    handler_id = logger.add(sink=stream, format="{message}")
     logger.info("Log único")
-    logger.remove(handler_id)
+    captured = capsys.readouterr()
 
-    assert stream.getvalue().count("Log único") == 1
+    assert captured.out.count("Log único") == 1
