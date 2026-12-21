@@ -1,34 +1,39 @@
 """Roteador para inferência de preços de imóveis via modelo de Machine Learning."""
 
+import math
 from typing import Annotated, Any
 
+import numpy as np
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, status
-from logging_config import config_logger
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from loguru import logger
 
 from src.dependencies import get_model
+from src.rate_limiter import get_predict_rate_limit, limiter
 from src.schemas import InferenceRequest, PredictionResponse
-
-config_logger()
 
 router = APIRouter(tags=["Predição"])
 
 
 def request_to_dataframe(payload: InferenceRequest) -> pd.DataFrame:
-    """Transforma o schema pydantic da requisição de inferência em um objeto
-    pandas DataFrame.
+    """Converte o schema Pydantic da requisição em um ``pandas.DataFrame`` compatível com o pipeline.
+
+    Coordenadas ausentes (``None``) são convertidas explicitamente para ``np.nan`` para
+    acionar a imputação configurada nos transformadores do ``ml-core``.
 
     Args:
-        payload (InferenceRequest): Schema pydantic da requisição.
+        payload (InferenceRequest): Payload validado da requisição de inferência.
 
     Returns:
-        pd.DataFrame: Objeto DataFrame.
+        pd.DataFrame: DataFrame de uma linha com as 36 colunas de entrada do modelo.
     """
     data_dict = payload.model_dump()
-    data_frame = pd.DataFrame([data_dict])
+    if data_dict["latitude"] is None:
+        data_dict["latitude"] = np.nan
+    if data_dict["longitude"] is None:
+        data_dict["longitude"] = np.nan
 
-    return data_frame
+    return pd.DataFrame([data_dict])
 
 
 @router.post(
@@ -37,23 +42,38 @@ def request_to_dataframe(payload: InferenceRequest) -> pd.DataFrame:
     status_code=status.HTTP_200_OK,
     summary="Previsão do preço de um imóvel",
 )
+@limiter.limit(get_predict_rate_limit)
 def predict_imovel_price(
+    request: Request,
     payload: InferenceRequest,
     model: Annotated[Any, Depends(get_model)],
 ) -> PredictionResponse:
-    """Recebe os dados do imóvel e executa a inferência utilizando o modelo XGBoost carregado."""
-    try:
-        # 1. Converte o request Pydantic para o DataFrame exigido pelo modelo
-        df = request_to_dataframe(payload)
+    """Recebe os dados do imóvel e executa a inferência utilizando o modelo carregado.
 
-        # 2. Executa a predição no modelo Scikit-Learn/XGBoost
+    Args:
+        request (Request): Requisição HTTP FastAPI (utilizada pelo rate limiter).
+        payload (InferenceRequest): Características validadas do imóvel.
+        model (Any): Pipeline scikit-learn/XGBoost injetado a partir do estado da aplicação.
+
+    Returns:
+        PredictionResponse: Preço estimado em Reais (BRL) arredondado em duas casas decimais.
+
+    Raises:
+        HTTPException: 500 se ocorrer falha interna ou valor predito inválido/não finito.
+    """
+    try:
+        df = request_to_dataframe(payload)
         prediction = model.predict(df)
 
-        # 3. Extrai o valor previsto (assumindo formato escalar ou array unidimensional)
         if hasattr(prediction, "__getitem__"):
             estimated_price = float(prediction[0])
         else:
             estimated_price = float(prediction)
+
+        if not math.isfinite(estimated_price) or estimated_price <= 0:
+            raise ValueError(
+                f"Valor predito inválido retornado pelo modelo: {estimated_price}"
+            )
 
         logger.info(f"Inferência concluída com sucesso: R$ {estimated_price:,.2f}")
 
@@ -67,5 +87,5 @@ def predict_imovel_price(
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Falha ao processar inferência do modelo: {exc!s}",
+            detail="Falha interna ao processar a inferência do modelo.",
         ) from exc

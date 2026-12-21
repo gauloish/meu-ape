@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Any, cast
 
 import joblib
 from fastapi import FastAPI
@@ -9,15 +10,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from huggingface_hub import hf_hub_download
 from logging_config import config_logger
 from loguru import logger
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 from src.config import settings
+from src.rate_limiter import limiter
 from src.routers import health_router, prediction_router
 
-config_logger()
+config_logger(level=settings.log_level)
 
 
 def load_model_from_hub() -> object:
-    """Baixa o modelo do Hugging Face Hub (com cache em disco) e carrega em memória."""
+    """Baixa o modelo do Hugging Face Hub (com cache em disco) e carrega em memória.
+
+    Returns:
+        object: Pipeline desserializado pronto para inferência, ou ``None`` se ``REPO_ID``
+            não estiver configurado.
+    """
     if not settings.repo_id:
         logger.warning(
             "REPO_ID não foi configurado nas variáveis de ambiente. "
@@ -53,8 +62,14 @@ def load_model_from_hub() -> object:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Gerenciador de ciclo de vida da aplicação FastAPI.
 
-    - No startup: Baixa/reutiliza em cache o modelo do Hugging Face e carrega em app.state.model.
-    - No shutdown: Libera referências para a coleta de lixo.
+    - No startup: baixa ou reutiliza em cache o modelo do Hugging Face e carrega em ``app.state.model``.
+    - No shutdown: libera referências para a coleta de lixo.
+
+    Args:
+        app (FastAPI): Instância da aplicação FastAPI.
+
+    Yields:
+        None: Controle devolvido enquanto a aplicação atende requisições.
     """
     logger.info("Iniciando backend da API de Imóveis...")
 
@@ -80,11 +95,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configuração de CORS para permitir requisições do Frontend
+# Rate Limiting global via SlowAPI
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, cast(Any, _rate_limit_exceeded_handler))
+
+# Configuração de CORS segura (allow_credentials nunca ativo com wildcard '*')
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
+    allow_credentials=settings.effective_cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )

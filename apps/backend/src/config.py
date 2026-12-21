@@ -39,6 +39,16 @@ class Settings(BaseSettings):
         default="*",
         description="Lista de origens permitidas para CORS, separadas por vírgula ou '*' para todas.",
     )
+    cors_allow_credentials: bool = Field(
+        default=False,
+        description="Permite envio de credenciais CORS (ignorado automaticamente se cors_origins contiver '*').",
+    )
+
+    # Rate Limiting
+    rate_limit_predict: str = Field(
+        default="60/minute",
+        description="Limite de requisições por IP para o endpoint POST /predict.",
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -57,6 +67,11 @@ class Settings(BaseSettings):
         return [
             origin.strip() for origin in self.cors_origins.split(",") if origin.strip()
         ]
+
+    @property
+    def effective_cors_allow_credentials(self) -> bool:
+        """Retorna True apenas quando credenciais são solicitadas com origens explícitas."""
+        return self.cors_allow_credentials and ("*" not in self.cors_origins_list)
 
 
 settings = Settings()

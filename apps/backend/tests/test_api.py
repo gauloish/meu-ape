@@ -43,12 +43,12 @@ def test_request_to_dataframe():
 
 
 def test_health_check_endpoint(client: TestClient):
-    """Testa a rota GET /health."""
+    """Testa a rota GET /health quando o modelo não está carregado (503 degraded)."""
     response = client.get("/health")
-    assert response.status_code == 200
+    assert response.status_code == 503
     data = response.json()
-    assert data["status"] == "healthy"
-    assert "model_loaded" in data
+    assert data["status"] == "degraded"
+    assert data["model_loaded"] is False
 
 
 def test_health_check_endpoint_model_loaded(client: TestClient):
@@ -63,12 +63,12 @@ def test_health_check_endpoint_model_loaded(client: TestClient):
 
 
 def test_health_check_endpoint_model_not_loaded(client: TestClient):
-    """Testa GET /health quando o modelo de ML não está carregado."""
+    """Testa GET /health retornando 503 quando o modelo de ML não está carregado."""
     app.state.model = None
     response = client.get("/health")
-    assert response.status_code == 200
+    assert response.status_code == 503
     data = response.json()
-    assert data["status"] == "healthy"
+    assert data["status"] == "degraded"
     assert data["model_loaded"] is False
 
 
@@ -115,17 +115,72 @@ def test_predict_endpoint_with_all_features(
 
 
 def test_predict_endpoint_model_inference_exception(client: TestClient):
-    """Testa se a rota /predict retorna status 500 caso o modelo dispare exceção interna."""
+    """Testa se a rota /predict retorna 500 sanitizado sem vazar detalhes internos."""
     mock_model = MagicMock()
-    mock_model.predict.side_effect = RuntimeError("Erro interno no pipeline XGBoost")
+    mock_model.predict.side_effect = RuntimeError("Erro interno sensivel XGBoost")
     app.state.model = mock_model
 
     response = client.post("/predict", json=get_sample_payload())
 
     assert response.status_code == 500
     data = response.json()
-    assert "Falha ao processar inferência do modelo" in data["detail"]
+    assert data["detail"] == "Falha interna ao processar a inferência do modelo."
+    assert "sensivel" not in data["detail"]
     app.state.model = None
+
+
+def test_predict_endpoint_real_ml_core_pipeline_integration(
+    client: TestClient, valid_payload_minimal: dict
+):
+    """Testa integração real ponta a ponta entre InferenceRequest e pipeline treinado do ml-core."""
+    from ml_core.pipelines import create_training_pipeline, get_feature_groups
+
+    rng = np.random.default_rng(42)
+    n_samples = 24
+    rows = []
+    for i in range(n_samples):
+        base = InferenceRequest(
+            tipo_imovel="apartamento" if i % 2 == 0 else "casa",
+            condominio=float(rng.uniform(0, 1500)),
+            area_m2=float(rng.uniform(40, 250)),
+            quartos=int(rng.integers(1, 5)),
+            banheiros=int(rng.integers(1, 4)),
+            vagas=int(rng.integers(0, 4)),
+            piscina=bool(i % 2 == 0),
+            latitude=float(rng.uniform(-16.75, -16.65)),
+            longitude=float(rng.uniform(-49.30, -49.20)),
+        )
+        rows.append(request_to_dataframe(base))
+
+    X_train = pd.concat(rows, ignore_index=True)
+    y_train = pd.Series(150_000.0 + 4500.0 * X_train["area_m2"], name="preco")
+    groups = get_feature_groups(X_train)
+    pipeline = create_training_pipeline(
+        feature_groups=groups,
+        n_estimators=10,
+        max_depth=3,
+        random_state=42,
+    )
+    pipeline.fit(X_train, y_train)
+    app.state.model = pipeline
+
+    try:
+        # Com coordenadas
+        resp_coords = client.post("/predict", json=get_sample_payload())
+        assert resp_coords.status_code == 200
+        assert resp_coords.json()["estimated_price"] > 0
+
+        # Sem coordenadas (null JSON)
+        payload_null_coords = {
+            **valid_payload_minimal,
+            "latitude": None,
+            "longitude": None,
+        }
+        resp_null = client.post("/predict", json=payload_null_coords)
+        assert resp_null.status_code == 200
+        assert resp_null.json()["estimated_price"] > 0
+    finally:
+        app.state.model = None
 
 
 def test_predict_endpoint_validation_error(client: TestClient):

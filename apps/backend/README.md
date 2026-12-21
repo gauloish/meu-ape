@@ -70,6 +70,8 @@ As configurações são definidas no arquivo `.env` dentro de `apps/backend/` ou
 | `PORT` | `int` | `8000` | Porta TCP do servidor HTTP. |
 | `LOG_LEVEL` | `str` | `"INFO"` | Nível de log (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 | `CORS_ORIGINS` | `str` | `"*"` | Origens permitidas para requisições cross-origin (separadas por vírgula ou `*`). |
+| `CORS_ALLOW_CREDENTIALS` | `bool` | `false` | Habilita credenciais CORS (automaticamente desativado se `CORS_ORIGINS` contiver `*`). |
+| `RATE_LIMIT_PREDICT` | `str` | `"60/minute"` | Limite de requisições por IP para o endpoint `POST /predict`. |
 
 ---
 
@@ -112,7 +114,7 @@ Com a aplicação em execução, a documentação interativa fica disponível em
 
 ### 1. Verificação de Integridade (`GET /health`)
 
-Retorna o estado operacional da API e a disponibilidade do modelo de Machine Learning na memória.
+Retorna o estado operacional da API e a disponibilidade do modelo de Machine Learning na memória. Quando o modelo está carregado responde `HTTP 200 OK` (`"status": "healthy"`); caso contrário responde `HTTP 503 Service Unavailable` (`"status": "degraded"`).
 
 **Exemplo de Resposta (`HTTP 200 OK`):**
 
@@ -133,14 +135,14 @@ Calcula a estimativa de preço de venda de um imóvel com base nas suas caracter
 
 - **Campos Obrigatórios**:
   - `tipo_imovel` (`str`): Categoria do imóvel (`"apartamento"`, `"casa"`, `"cobertura"`, `"sobrado"`, `"flat"`, `"studio"`, `"outro"`).
-  - `condominio` (`int`): Valor mensal do condomínio em R$ (entre `0` e `5000`).
-  - `area_m2` (`int`): Área útil do imóvel (entre `20` e `1000` m²).
+  - `condominio` (`float`): Valor mensal do condomínio em R$ (entre `0` e `5000`).
+  - `area_m2` (`float`): Área útil do imóvel (entre `20` e `1000` m²).
   - `quartos` (`int`): Quantidade de quartos (entre `0` e `8`).
   - `banheiros` (`int`): Quantidade de banheiros (entre `0` e `8`).
   - `vagas` (`int`): Quantidade de vagas de garagem (entre `0` e `8`).
 - **Campos Opcionais**:
-  - `latitude` (`float`): Latitude dentro dos limites de Goiânia (`-16.85` a `-16.55`). Padrão: `NaN`.
-  - `longitude` (`float`): Longitude dentro dos limites de Goiânia (`-49.45` a `-49.15`). Padrão: `NaN`.
+  - `latitude` (`float | null`): Latitude dentro dos limites de Goiânia (`-16.85` a `-16.55`). Deve ser enviada em conjunto com `longitude` ou omitida (`null`).
+  - `longitude` (`float | null`): Longitude dentro dos limites de Goiânia (`-49.45` a `-49.15`). Deve ser enviada em conjunto com `latitude` ou omitida (`null`).
   - 28 variáveis booleanas de amenidades (padrão `false`): `piscina`, `academia`, `espaco_gourmet`, `portaria`, `seguranca`, `varanda`, `moveis_embutidos`, `acabamento_premium`, entre outras.
 
 #### Exemplo de Requisição
@@ -178,5 +180,6 @@ curl -X POST "http://localhost:8000/predict" \
 | :--- | :--- |
 | `200 OK` | Inferência calculada com sucesso. |
 | `422 Unprocessable Entity` | Dados inválidos (campos obrigatórios ausentes, coordenadas fora de Goiânia ou valores numéricos fora dos limites). |
-| `500 Internal Server Error` | Erro durante a execução da predição pelo estimador. |
+| `429 Too Many Requests` | Limite de requisições por minuto excedido para o IP solicitante. |
+| `500 Internal Server Error` | Erro interno durante a execução da predição pelo estimador. |
 | `503 Service Unavailable` | Modelo de Machine Learning não carregado na memória ou em inicialização. |

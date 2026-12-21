@@ -5,10 +5,18 @@ from unittest.mock import MagicMock
 import numpy as np
 import pandas as pd
 import pytest
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 
 from src.routers.prediction import predict_imovel_price, request_to_dataframe
 from src.schemas import InferenceRequest, PredictionResponse
+
+
+def _mock_request() -> Request:
+    """Constrói um Request simulado compatível com o decorador do SlowAPI."""
+    req = MagicMock(spec=Request)
+    req.client = MagicMock(host="127.0.0.1")
+    req.headers = {}
+    return req
 
 
 def test_request_to_dataframe_structure(valid_payload_all_features: dict):
@@ -50,13 +58,23 @@ def test_request_to_dataframe_structure(valid_payload_all_features: dict):
     assert df["longitude"].iloc[0] == -49.261
 
 
+def test_request_to_dataframe_converts_none_coords_to_nan(valid_payload_minimal: dict):
+    """Garante conversão de coordenadas None para np.nan no DataFrame do modelo."""
+    request = InferenceRequest(**valid_payload_minimal)
+    df = request_to_dataframe(request)
+    assert np.isnan(df["latitude"].iloc[0])
+    assert np.isnan(df["longitude"].iloc[0])
+
+
 def test_predict_imovel_price_numpy_array(valid_payload_dict: dict):
     """Valida inferência quando o modelo retorna array NumPy unidimensional."""
     payload = InferenceRequest(**valid_payload_dict)
     mock_model = MagicMock()
     mock_model.predict.return_value = np.array([850230.456])
 
-    response = predict_imovel_price(payload=payload, model=mock_model)
+    response = predict_imovel_price(
+        request=_mock_request(), payload=payload, model=mock_model
+    )
 
     assert isinstance(response, PredictionResponse)
     assert response.estimated_price == 850230.46
@@ -70,7 +88,9 @@ def test_predict_imovel_price_list_output(valid_payload_dict: dict):
     mock_model = MagicMock()
     mock_model.predict.return_value = [1420000.0]
 
-    response = predict_imovel_price(payload=payload, model=mock_model)
+    response = predict_imovel_price(
+        request=_mock_request(), payload=payload, model=mock_model
+    )
 
     assert isinstance(response, PredictionResponse)
     assert response.estimated_price == 1420000.0
@@ -85,7 +105,9 @@ def test_predict_imovel_price_scalar_output(valid_payload_dict: dict):
         def predict(self, _df: pd.DataFrame) -> float:
             return 600500.0
 
-    response = predict_imovel_price(payload=payload, model=ScalarModel())
+    response = predict_imovel_price(
+        request=_mock_request(), payload=payload, model=ScalarModel()
+    )
 
     assert isinstance(response, PredictionResponse)
     assert response.estimated_price == 600500.0
@@ -93,7 +115,7 @@ def test_predict_imovel_price_scalar_output(valid_payload_dict: dict):
 
 
 def test_predict_imovel_price_handles_model_exception(valid_payload_dict: dict):
-    """Garante que exceções disparadas pelo modelo resultam em HTTPException 500."""
+    """Garante que exceções do modelo resultam em HTTPException 500 sanitizado."""
     payload = InferenceRequest(**valid_payload_dict)
     mock_model = MagicMock()
     mock_model.predict.side_effect = ValueError(
@@ -101,8 +123,19 @@ def test_predict_imovel_price_handles_model_exception(valid_payload_dict: dict):
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        predict_imovel_price(payload=payload, model=mock_model)
+        predict_imovel_price(request=_mock_request(), payload=payload, model=mock_model)
 
     assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert "Falha ao processar inferência do modelo" in exc_info.value.detail
-    assert "Incompatibilidade de dimensões" in exc_info.value.detail
+    assert exc_info.value.detail == "Falha interna ao processar a inferência do modelo."
+
+
+def test_predict_imovel_price_rejects_non_finite_output(valid_payload_dict: dict):
+    """Garante rejeição com HTTP 500 caso o modelo retorne NaN ou valor negativo."""
+    payload = InferenceRequest(**valid_payload_dict)
+    mock_model = MagicMock()
+    mock_model.predict.return_value = np.array([float("nan")])
+
+    with pytest.raises(HTTPException) as exc_info:
+        predict_imovel_price(request=_mock_request(), payload=payload, model=mock_model)
+
+    assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR

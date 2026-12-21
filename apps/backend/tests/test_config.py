@@ -67,3 +67,18 @@ def test_cors_origins_list_parsing(raw_cors: str, expected_list: list[str]):
     """Valida a conversão da string de origens CORS para lista higienizada."""
     settings = Settings(_env_file=None, cors_origins=raw_cors)
     assert settings.cors_origins_list == expected_list
+
+
+def test_effective_cors_allow_credentials_blocks_wildcard():
+    """Garante que allow_credentials nunca é ativado junto com origem wildcard '*'."""
+    wildcard_settings = Settings(
+        _env_file=None, cors_origins="*", cors_allow_credentials=True
+    )
+    assert wildcard_settings.effective_cors_allow_credentials is False
+
+    explicit_settings = Settings(
+        _env_file=None,
+        cors_origins="https://meuape.com.br",
+        cors_allow_credentials=True,
+    )
+    assert explicit_settings.effective_cors_allow_credentials is True
