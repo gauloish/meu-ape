@@ -51,11 +51,11 @@ As configurações são gerenciadas pela classe `ClientSettings` (`geocoding_cli
 
 | Variável | Tipo | Padrão | Descrição |
 | :--- | :--- | :--- | :--- |
-| `GEO_API_URL` | `str` | `http://localhost:8004` | URL base da API interna de Geocodificação. |
+| `GEO_API_URL` | `str` | `http://localhost:8002` | URL base da API interna de Geocodificação. |
 | `GEO_API_KEY` | `str` | `geocoding_secret_key_change_me` | Chave de autenticação M2M enviada via `X-API-Key`. |
-| `GEO_TIMEOUT` | `float` | `15.0` | Timeout das requisições em segundos. |
-| `GEO_MAX_RETRIES` | `int` | `5` | Número máximo de tentativas do Exponential Backoff em erros 429/5xx. |
-| `GEO_BACKOFF_FACTOR` | `float` | `2.0` | Multiplicador de intervalo de backoff exponencial. |
+| `GEO_TIMEOUT` | `float` | `15.0` | Timeout das requisições em segundos (também aceita `TIMEOUT`). |
+| `GEO_MAX_RETRIES` | `int` | `5` | Número máximo de tentativas do Exponential Backoff em erros 429/5xx (também aceita `MAX_RETRIES`). |
+| `GEO_BACKOFF_FACTOR` | `float` | `2.0` | Multiplicador de intervalo de backoff exponencial (também aceita `BACKOFF_FACTOR`). |
 
 ### Integração no Monorepo
 
