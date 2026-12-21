@@ -143,6 +143,42 @@ def test_search_address_nominatim_http_status_error(
     assert "indisponível" in response.json()["detail"]
 
 
+def test_search_address_whitespace_only_returns_422(client: TestClient):
+    """Garante retorno HTTP 422 quando o endereço contém apenas espaços em branco."""
+    response = client.get(
+        "/geocoding/search?address=%20%20%20", headers=AUTH_HEADERS_APP
+    )
+    assert response.status_code == 422
+
+
+def test_search_address_resilient_to_db_cache_errors(
+    client: TestClient, mock_db_session: AsyncMock, mock_http_client: AsyncMock
+):
+    """Garante fallback ao Nominatim quando a leitura/escrita no cache do banco falha."""
+    mock_db_session.get.side_effect = RuntimeError("DB indisponível na leitura")
+    mock_db_session.execute.side_effect = RuntimeError("DB indisponível na escrita")
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.raise_for_status = MagicMock()
+    mock_resp.json.return_value = [
+        {
+            "lat": "-16.69",
+            "lon": "-49.26",
+            "place_id": "777",
+            "display_name": "Rua 9, Setor Oeste, Goiânia",
+        }
+    ]
+    mock_http_client.get.return_value = mock_resp
+
+    response = client.get(
+        "/geocoding/search?address=Rua+9,+Setor+Oeste", headers=AUTH_HEADERS_APP
+    )
+    assert response.status_code == 200
+    assert response.json()["source"] == "nominatim"
+    assert response.json()["data"]["place_id"] == "777"
+
+
 # ==============================================================================
 # POST /geocoding/search/batch Tests
 # ==============================================================================
@@ -204,6 +240,39 @@ def test_batch_search_address_nominatim_error_handling(
     assert len(data["results"]) == 1
     assert data["results"][0]["source"] == "error"
     assert data["results"][0]["data"] is None
+
+
+def test_batch_search_address_deduplicates_normalized_variants(
+    client: TestClient, mock_db_session: AsyncMock, mock_http_client: AsyncMock
+):
+    """Garante que variantes com caixa/espaços diferentes geram uma única chamada ao Nominatim."""
+    mock_exec_res = MagicMock()
+    mock_exec_res.scalars.return_value.all.return_value = []
+    mock_db_session.execute.return_value = mock_exec_res
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.raise_for_status = MagicMock()
+    mock_resp.json.return_value = [
+        {
+            "lat": "-16.70",
+            "lon": "-49.27",
+            "place_id": "200",
+            "display_name": "Rua T-55, Setor Bueno",
+        }
+    ]
+    mock_http_client.get.return_value = mock_resp
+
+    payload = {"addresses": ["Rua T-55, Setor Bueno", "  rua t-55, setor bueno  "]}
+    response = client.post(
+        "/geocoding/search/batch", json=payload, headers=AUTH_HEADERS_APP
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["results"]) == 2
+    assert data["results"][0]["data"]["address"] == "Rua T-55, Setor Bueno"
+    assert data["results"][1]["data"]["address"] == "  rua t-55, setor bueno  "
+    assert mock_http_client.get.call_count == 1
 
 
 # ==============================================================================
@@ -285,6 +354,25 @@ def test_reverse_geocode_nominatim_request_error(
     assert response.status_code == 502
 
 
+def test_reverse_geocode_nominatim_http_status_error(
+    client: TestClient, mock_db_session: AsyncMock, mock_http_client: AsyncMock
+):
+    """Valida HTTP 502 quando o Nominatim retorna erro HTTP 5xx no reverse geocode."""
+    mock_db_session.get.return_value = None
+    req = httpx.Request("GET", "http://nominatim_server:8080/reverse")
+    resp = httpx.Response(503, request=req)
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.side_effect = httpx.HTTPStatusError(
+        "Service Unavailable", request=req, response=resp
+    )
+    mock_http_client.get.return_value = mock_resp
+
+    response = client.get(
+        "/geocoding/reverse?lat=-16.68&lon=-49.25", headers=AUTH_HEADERS_APP
+    )
+    assert response.status_code == 502
+
+
 # ==============================================================================
 # POST /geocoding/reverse/batch Tests
 # ==============================================================================
@@ -326,6 +414,46 @@ def test_batch_reverse_geocode_mixed(
     assert len(data["results"]) == 2
     assert data["results"][0]["source"] == "cache"
     assert data["results"][1]["source"] == "nominatim"
+
+
+def test_batch_reverse_geocode_deduplicates_coordinates_and_handles_errors(
+    client: TestClient, mock_db_session: AsyncMock, mock_http_client: AsyncMock
+):
+    """Garante desduplicação de coordenadas repetidas e tratamento de erro por item no lote reverso."""
+    mock_exec_res = MagicMock()
+    mock_exec_res.scalars.return_value.all.return_value = []
+    mock_db_session.execute.return_value = mock_exec_res
+
+    mock_resp_ok = MagicMock()
+    mock_resp_ok.status_code = 200
+    mock_resp_ok.raise_for_status = MagicMock()
+    mock_resp_ok.json.return_value = {"road": "Avenida T-63"}
+
+    mock_resp_err = MagicMock()
+    mock_resp_err.status_code = 200
+    mock_resp_err.raise_for_status = MagicMock()
+    mock_resp_err.json.return_value = {"error": "Unable to geocode"}
+
+    mock_http_client.get.side_effect = [mock_resp_ok, mock_resp_err]
+
+    payload = {
+        "coordinates": [
+            {"latitude": -16.71, "longitude": -49.26},
+            {"latitude": -16.71, "longitude": -49.26},
+            {"latitude": -16.80, "longitude": -49.40},
+        ]
+    }
+    response = client.post(
+        "/geocoding/reverse/batch", json=payload, headers=AUTH_HEADERS_APP
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["results"]) == 3
+    assert data["results"][0]["source"] == "nominatim"
+    assert data["results"][1]["source"] == "nominatim"
+    assert data["results"][2]["source"] == "error"
+    assert data["results"][2]["data"] is None
+    assert mock_http_client.get.call_count == 2
 
 
 # ==============================================================================

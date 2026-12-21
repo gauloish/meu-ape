@@ -45,6 +45,10 @@ def test_get_remote_address_or_api_key_fallback_ip(monkeypatch):
 def test_get_rate_limit_default_tier_resolution():
     """Valida resolução de limites unitários dinamicamente para perfis ML e APP."""
     assert get_rate_limit_default("tier:ml") == settings.rate_limit_ml_default
+    assert (
+        get_rate_limit_default(f"key:{settings.geo_api_key_ml}")
+        == settings.rate_limit_ml_default
+    )
     assert get_rate_limit_default("tier:app") == settings.rate_limit_app_default
     assert get_rate_limit_default("ip:127.0.0.1") == settings.rate_limit_app_default
 
@@ -52,5 +56,9 @@ def test_get_rate_limit_default_tier_resolution():
 def test_get_rate_limit_batch_tier_resolution():
     """Valida resolução de limites em lote dinamicamente para perfis ML e APP."""
     assert get_rate_limit_batch("tier:ml") == settings.rate_limit_ml_batch
+    assert (
+        get_rate_limit_batch(f"key:{settings.geo_api_key_ml}")
+        == settings.rate_limit_ml_batch
+    )
     assert get_rate_limit_batch("tier:app") == settings.rate_limit_app_batch
     assert get_rate_limit_batch("ip:127.0.0.1") == settings.rate_limit_app_batch
