@@ -1,3 +1,5 @@
+"""Constantes de engenharia de atributos para os transformadores de pipeline."""
+
 BINS_INFO: list[tuple[str, list[float], list[str]]] = [
     (
         "area_m2",
@@ -12,7 +14,7 @@ POINTS: dict[str, tuple[float, float]] = {
     "lago_das_rosas": (-16.6800351, -49.2739961),
     "vaca_brava": (-16.7096266, -49.2731507),
     "parque_areiao": (-16.7072239, -49.2591976),
-    "parque_flamboyant": (-16.7071325, -49.2978223),
+    "parque_flamboyant": (-16.7003, -49.2398),
     "bosque_dos_buritis": (-16.6820805, -49.2800136),
     # Shoppings
     "flamboyant_shopping": (-16.7103239, -49.2372795),
@@ -35,8 +37,8 @@ POINTS: dict[str, tuple[float, float]] = {
     "ifg": (-16.666101, -49.2558974),
     # Setores
     "setor_central": (-16.6717385, -49.2678839),
-    "setor_bueno": (-16.7002167, -49.2845502),
-    "setor_marista": (-16.7012624, -49.2821738),
+    "setor_bueno": (-16.7050, -49.2720),
+    "setor_marista": (-16.7010, -49.2640),
     "jardim_goias": (-16.6983463, -49.2481699),
     # Rodoviária e Aeroporto
     "aeroporto": (-16.6288656, -49.2569422),
