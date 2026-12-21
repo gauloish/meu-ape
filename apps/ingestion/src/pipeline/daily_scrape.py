@@ -162,6 +162,18 @@ def run_daily_pipeline(
         return
 
     df = pd.read_csv(dedup_path, low_memory=False)
+    if used_fallback and known_ids:
+        id_col = "id" if "id" in df.columns else "listing_id"
+        if id_col in df.columns:
+            before_count = len(df)
+            df = df[~df[id_col].astype(str).isin(known_ids)].copy()
+            skipped = before_count - len(df)
+            if skipped:
+                logger.info(
+                    "Fallback estático: %d registros já existentes no banco foram filtrados para evitar regressão de preços.",
+                    skipped,
+                )
+
     if apply_fipezap and not (used_fallback and known_ids):
         factor = compute_cumulative_factor()
         logger.info(
