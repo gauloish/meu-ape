@@ -57,7 +57,8 @@ apps/ingestion/
 │   │   └── session.py             # Fábrica de sessões SQLAlchemy
 │   └── pipeline/
 │       ├── daily_scrape.py        # Orquestração diária com fallback local e FipeZAP
-│       └── load_csv.py            # Carga em lote de CSV existente
+│       ├── load_csv.py            # Carga em lote de CSV existente
+│       └── publish_snapshot.py    # Exportação Parquet e publicação no Hugging Face Hub
 ├── tests/                         # Suíte de testes unitários
 └── Taskfile.yml                   # Automação de comandos de execução e testes
 ```
@@ -73,6 +74,7 @@ apps/ingestion/
 | `task -d apps/ingestion scrape` | Executa a coleta assíncrona com retomada de execução |
 | `task -d apps/ingestion scrape-scrapy` | Executa o spider Scrapy respeitando `robots.txt` |
 | `task -d apps/ingestion apply-index` | Atualiza os preços no banco pelo índice FipeZAP Goiânia e grava histórico |
+| `task -d apps/ingestion publish-snapshot` | Exporta os anúncios do PostgreSQL (Supabase) em Parquet e publica no Hugging Face Hub |
 | `task -d apps/ingestion deduplicate` | Remove duplicatas por ID, URL e assinatura física do imóvel |
 | `task -d apps/ingestion load-csv` | Carrega um CSV existente no PostgreSQL (`INPUT=...`) |
 | `task -d apps/ingestion test` | Executa a suíte de testes unitários com `pytest` |

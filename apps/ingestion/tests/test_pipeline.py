@@ -78,6 +78,7 @@ def test_daily_pipeline_exits_when_nothing_scraped(
 ):
     """Valida a saída antecipada quando a coleta não produz arquivo e não há fallback."""
     monkeypatch.setattr(daily_scrape, "scrape_full_async", _fake_scraper([], []))
+    monkeypatch.setattr(daily_scrape, "resolve_fallback_dataset", lambda _p=None: None)
 
     daily_scrape.run_daily_pipeline()
 
@@ -110,7 +111,7 @@ def test_daily_pipeline_uses_local_fallback_and_fipezap_when_blocked(
 
 
 def test_run_fipezap_update_adjusts_stored_listings(patched_db):
-    """Valida a atualização direta pelo índice FipeZAP nos imóveis já persistidos."""
+    """Valida a atualização direta pelo índice FipeZAP e idempotência por mês de referência."""
     with patched_db() as session:
         ListingRepository(session).add_many([make_record("1", preco=500000.0)])
 
@@ -121,6 +122,18 @@ def test_run_fipezap_update_adjusts_stored_listings(patched_db):
         repo = ListingRepository(session)
         history = repo.get_price_history("1")
         assert [h.preco for h in history] == [500000.0, 505000.0]
+
+    # Aplicação mensal idempotente: segunda chamada para o mesmo mês não reaplica o reajuste
+    first_month_update = daily_scrape.run_fipezap_update(months=["2026-03"])
+    second_month_update = daily_scrape.run_fipezap_update(months=["2026-03"])
+    assert first_month_update == 1
+    assert second_month_update == 0
+
+
+def test_run_fipezap_update_unknown_month_raises(patched_db):
+    """Garante erro explícito quando um mês inexistente na série FipeZAP é solicitado."""
+    with pytest.raises(ValueError, match="Meses desconhecidos"):
+        daily_scrape.run_fipezap_update(months=["2099-12"])
 
 
 def test_load_csv_inserts_in_chunks(tmp_path: Path, patched_db):

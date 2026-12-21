@@ -58,3 +58,30 @@ def test_main_dispatches_apply_index(monkeypatch: pytest.MonkeyPatch):
     fake_index.assert_called_once_with(
         months=["2026-02", "2026-03"], custom_rate_pct=0.85, dry_run=True
     )
+
+
+def test_main_dispatches_publish_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Valida que o subcomando publish-snapshot repassa os argumentos ao publicador."""
+    fake_publish = MagicMock(
+        return_value={"total_listings": 42, "repo_id": "user/meu-ape-dataset"}
+    )
+    monkeypatch.setattr(
+        "src.pipeline.publish_snapshot.publish_snapshot_to_hub", fake_publish
+    )
+
+    cli.main(
+        [
+            "publish-snapshot",
+            "--repo-id",
+            "user/meu-ape-dataset",
+            "--output-dir",
+            str(tmp_path),
+            "--dry-run",
+        ]
+    )
+
+    fake_publish.assert_called_once_with(
+        repo_id="user/meu-ape-dataset",
+        output_dir=tmp_path,
+        dry_run=True,
+    )
