@@ -113,6 +113,14 @@ Para subir a infraestrutura completa de microsserviços conteinerizados, consult
 
 ---
 
+## Fluxo de Contribuição e Versionamento
+
+O repositório adota **GitHub Flow** com **Squash and merge** obrigatório, títulos de Pull Request em **Conventional Commits**, verificação automática via GitHub Actions (`.github/workflows/ci.yml`), versionamento único SemVer gerenciado pelo **Release Please** (`.github/workflows/release-please.yml`) e deploy contínuo a cada merge na `main`.
+
+Consulte o guia completo em [CONTRIBUTING.md](CONTRIBUTING.md) antes de abrir um Pull Request.
+
+---
+
 ## Licença
 
 Este projeto está licenciado sob os termos da **Licença MIT**. Consulte o arquivo `LICENSE` para obter mais detalhes.
