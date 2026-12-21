@@ -78,11 +78,17 @@ def calculate_aggregated_metrics(
     """Calcula a média e o desvio padrão de uma lista de métricas de regressão.
 
     Args:
-        metrics (list[RegressionMetrics]): Lista de métricas obtidas (ex: folds da validação cruzada).
+        metrics (list[RegressionMetrics]): Lista não vazia de métricas obtidas (ex: folds da validação cruzada).
 
     Returns:
         tuple[RegressionMetrics, RegressionMetrics]: Tupla contendo (métricas_médias, métricas_desvio_padrão).
+
+    Raises:
+        ValueError: Se ``metrics`` estiver vazia.
     """
+    if not metrics:
+        raise ValueError("A lista de métricas não pode estar vazia.")
+
     r2: list[float] = []
     rmse: list[float] = []
     mae: list[float] = []

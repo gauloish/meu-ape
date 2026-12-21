@@ -133,3 +133,9 @@ def test_calculate_aggregated_metrics():
 
     assert pytest.approx(std_metrics.r2, 1e-4) == 0.05
     assert pytest.approx(std_metrics.rmse, 1e-4) == 5.0
+
+
+def test_calculate_aggregated_metrics_empty_raises():
+    """Garante que lista vazia de métricas lança ValueError."""
+    with pytest.raises(ValueError, match="não pode estar vazia"):
+        calculate_aggregated_metrics([])

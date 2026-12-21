@@ -56,6 +56,7 @@ def test_fit_and_predict_dataframe(sample_regression_data):
     assert fitted_model is model
     assert model.__sklearn_is_fitted__()
     assert model.n_features_in_ == 3
+    assert model.feature_names_in_ is not None
     assert list(model.feature_names_in_) == ["area_m2", "quartos", "vagas"]
 
     preds = model.predict(X)
@@ -130,6 +131,7 @@ def test_set_params_updates_fitted_estimator(sample_regression_data):
 
     model.fit(X, y)
     regressor_inside = model.estimator_.regressor
+    assert regressor_inside is not None
     assert regressor_inside.max_depth == 5
     assert regressor_inside.n_estimators == 25
     assert regressor_inside.learning_rate == 0.05
