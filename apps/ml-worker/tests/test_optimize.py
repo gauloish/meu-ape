@@ -7,7 +7,8 @@ import optuna
 import pandas as pd
 import pytest
 from ml_core.pipelines import FeatureGroups
-from optimization.optimize import optimize_hyperparameters, search_space
+
+from src.optimization.optimize import optimize_hyperparameters, search_space
 
 
 @pytest.fixture
@@ -73,11 +74,11 @@ def test_search_space():
 
 
 def test_optimize_hyperparameters_execution(synthetic_data):
-    """Testa a execução de optimize_hyperparameters com mocks para rapidez."""
+    """Testa a execução de optimize_hyperparameters e preservação de parâmetros fixos."""
     X, y, groups = synthetic_data
 
     with patch(
-        "optimization.optimize.cross_val_score",
+        "src.optimization.optimize.cross_val_score",
         return_value=np.array([-30000.0, -32000.0]),
     ):
         best_params, best_mae = optimize_hyperparameters(
@@ -92,17 +93,23 @@ def test_optimize_hyperparameters_execution(synthetic_data):
         assert isinstance(best_params, dict)
         assert isinstance(best_mae, float)
         assert best_mae == 31000.0
+        assert best_params["model__objective"] == "reg:absoluteerror"
+        assert best_params["model__log_c"] == 1.0
+        assert best_params["model__random_state"] == 42
 
 
-def test_optimize_hyperparameters_trial_failure(synthetic_data):
-    """Testa tratamento de erro quando um trial falha durante o cross_val_score."""
+def test_optimize_hyperparameters_all_trials_fail_raises(synthetic_data):
+    """Garante lançamento de RuntimeError quando todos os trials falham."""
     X, y, groups = synthetic_data
 
-    with patch(
-        "optimization.optimize.cross_val_score",
-        side_effect=RuntimeError("Falha proposital de cálculo"),
+    with (
+        patch(
+            "src.optimization.optimize.cross_val_score",
+            side_effect=RuntimeError("Falha proposital de cálculo"),
+        ),
+        pytest.raises(RuntimeError, match="Todos os trials"),
     ):
-        best_params, best_mae = optimize_hyperparameters(
+        optimize_hyperparameters(
             X=X,
             y=y,
             n_trials=1,
@@ -110,6 +117,3 @@ def test_optimize_hyperparameters_trial_failure(synthetic_data):
             random_state=42,
             feature_groups=groups,
         )
-
-        assert isinstance(best_params, dict)
-        assert best_mae == float("inf")
