@@ -231,3 +231,19 @@ def test_ratio_transformer_division_and_inf_handling():
     assert pd.isna(df_trans[col].iloc[2])
     # Valor negativo
     assert df_trans[col].iloc[3] == -4000.0
+
+
+def test_ratio_transformer_handles_nullable_int64_with_pd_na():
+    """Garante compatibilidade de RatioTransformer com dtype nullable Int64 e pd.NA."""
+    df = pd.DataFrame(
+        {
+            "area_m2": pd.Series([100, 80, pd.NA], dtype="Int64"),
+            "quartos": pd.Series([2, 0, 3], dtype="Int64"),
+        }
+    )
+    transformer = RatioTransformer(pairs=[("area_m2", "quartos")])
+    df_trans = transformer.fit_transform(df)
+
+    assert df_trans["area_m2_por_quartos"].iloc[0] == 50.0
+    assert pd.isna(df_trans["area_m2_por_quartos"].iloc[1])
+    assert pd.isna(df_trans["area_m2_por_quartos"].iloc[2])

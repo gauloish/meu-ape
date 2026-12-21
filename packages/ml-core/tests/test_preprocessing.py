@@ -73,16 +73,32 @@ def test_data_cleaner_drop_missing():
 
 
 def test_data_cleaner_rename_classes():
-    """Testa a padronização de categorias da variável tipo_imovel."""
+    """Testa a padronização de categorias da variável tipo_imovel sem mutar o original."""
     cleaner = DataCleaner()
     df = pd.DataFrame(
-        {"tipo_imovel": ["House", "Apartment", "Place", "outra_coisa", np.nan]}
+        {
+            "tipo_imovel": [
+                "House",
+                "SingleFamilyResidence",
+                "Residence",
+                "Apartment",
+                "Condominium",
+                "Place",
+                "outra_coisa",
+                np.nan,
+            ]
+        }
     )
+    original_first = df["tipo_imovel"].iloc[0]
     result = cleaner._rename_classes(df)
+    assert df["tipo_imovel"].iloc[0] == original_first
     assert result["tipo_imovel"].iloc[0] == "casa"
-    assert result["tipo_imovel"].iloc[1] == "apartamento"
-    assert result["tipo_imovel"].iloc[2] == "outro"
-    assert result["tipo_imovel"].iloc[3] == "outra_coisa"
+    assert result["tipo_imovel"].iloc[1] == "casa"
+    assert result["tipo_imovel"].iloc[2] == "casa"
+    assert result["tipo_imovel"].iloc[3] == "apartamento"
+    assert result["tipo_imovel"].iloc[4] == "apartamento"
+    assert result["tipo_imovel"].iloc[5] == "outro"
+    assert result["tipo_imovel"].iloc[6] == "outra_coisa"
 
 
 def test_data_cleaner_validate_data():
@@ -232,6 +248,26 @@ def test_geocoding_enricher_address_feature():
     assert result["endereco"].iloc[2] == "Rua T-63, Goiânia, GO"
 
 
+def test_geocoding_enricher_avoids_duplicate_city_suffix_and_supports_none():
+    """Garante que o sufixo não é duplicado quando a cidade já existe e pode ser desativado."""
+    df = pd.DataFrame(
+        {
+            "rua": ["Avenida 85", ""],
+            "bairro": ["Setor Marista, Goiânia", ""],
+        }
+    )
+    enricher_default = GeocodingEnricher(client=MagicMock())
+    res_default = enricher_default._get_address_feature(df)
+    assert res_default["endereco"].iloc[0] == "Avenida 85, Setor Marista, Goiânia"
+    assert res_default["endereco"].iloc[1] == ""
+
+    enricher_no_suffix = GeocodingEnricher(client=MagicMock(), city_suffix=None)
+    res_no_suffix = enricher_no_suffix._get_address_feature(
+        pd.DataFrame({"rua": ["Rua 1"], "bairro": ["Centro"]})
+    )
+    assert res_no_suffix["endereco"].iloc[0] == "Rua 1, Centro"
+
+
 def test_geocoding_enricher_batch_integration_and_clipping():
     """Testa integração com cliente de geocodificação e corte geográfico de Goiânia."""
     mock_client = MagicMock()
@@ -340,3 +376,88 @@ def test_data_preprocessor_end_to_end():
     assert df_processed["longitude"].iloc[0] == -49.27
     assert "url" not in df_processed.columns
     assert "rua" not in df_processed.columns
+
+
+def test_data_preprocessor_with_full_ingestion_schema_feeds_training_pipeline():
+    """Valida integração real de dados brutos da ingestion até create_training_pipeline."""
+    from ml_core.pipelines import create_training_pipeline, get_feature_groups
+
+    rng = np.random.default_rng(7)
+    n_rows = 16
+    ruas = [f"Rua T-{i}" for i in range(n_rows)]
+    mock_client = MagicMock()
+    mock_client.batch_geocode_sync.return_value = BatchGeocodingResponse(
+        results=[
+            GeocodingResponse(
+                source="cache",
+                data=GeocodingData(
+                    place_id=str(i),
+                    address=f"Rua T-{i}, Setor Bueno, Goiânia, GO",
+                    latitude=float(rng.uniform(-16.75, -16.65)),
+                    longitude=float(rng.uniform(-49.30, -49.20)),
+                    formatted_address=f"Rua T-{i}, Setor Bueno, Goiânia, GO",
+                ),
+            )
+            for i in range(n_rows)
+        ]
+    )
+
+    df_ingestion = pd.DataFrame(
+        {
+            "listing_id": [str(1000 + i) for i in range(n_rows)],
+            "titulo": [
+                "Apartamento 3 quartos" if i % 2 == 0 else "Sobrado moderno"
+                for i in range(n_rows)
+            ],
+            "tipo_imovel": [
+                "Apartment" if i % 2 == 0 else "Place" for i in range(n_rows)
+            ],
+            "url": [f"https://zap/imovel/{i}/" for i in range(n_rows)],
+            "preco": rng.uniform(300_000.0, 1_200_000.0, n_rows),
+            "moeda": ["BRL"] * n_rows,
+            "condominio": rng.uniform(0.0, 1200.0, n_rows),
+            "area_m2": rng.uniform(45.0, 220.0, n_rows),
+            "quartos": rng.integers(1, 5, n_rows),
+            "banheiros": rng.integers(1, 4, n_rows),
+            "vagas": rng.integers(0, 4, n_rows),
+            "bairro": ["Setor Bueno"] * n_rows,
+            "rua": ruas,
+            "cidade": ["Goiânia"] * n_rows,
+            "estado": ["GO"] * n_rows,
+            "pais": ["BR"] * n_rows,
+            "aceita_pets": ["False" if i % 2 == 0 else "True" for i in range(n_rows)],
+            "comodidades": [
+                "Pool, Gym" if i % 2 == 0 else "Garden" for i in range(n_rows)
+            ],
+            "fotos_urls": ["https://img/1.jpg"] * n_rows,
+            "descricao_completa": ["Descrição"] * n_rows,
+            "data_publicacao": ["2026-01-01"] * n_rows,
+            "data_modificacao": ["2026-02-01"] * n_rows,
+            "scraped_at": ["2026-03-01T00:00:00+00:00"] * n_rows,
+        }
+    )
+
+    df_processed = DataPreprocessor(geocoding_client=mock_client)(df_ingestion)
+    for dropped_col in (
+        "listing_id",
+        "data_publicacao",
+        "data_modificacao",
+        "scraped_at",
+    ):
+        assert dropped_col not in df_processed.columns
+
+    X = df_processed.drop(columns=["preco"])
+    y = df_processed["preco"]
+    assert X.shape[1] == 36
+    assert bool(X["pets"].iloc[0]) is False
+    assert bool(X["pets"].iloc[1]) is True
+
+    groups = get_feature_groups(X)
+    pipeline = create_training_pipeline(
+        feature_groups=groups, n_estimators=10, max_depth=3, random_state=42
+    )
+    pipeline.fit(X, y)
+    preds = pipeline.predict(X)
+    assert preds.shape == (n_rows,)
+    assert np.all(np.isfinite(preds))
+    assert np.all(preds > 0)

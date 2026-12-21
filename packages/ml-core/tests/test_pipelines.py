@@ -132,6 +132,19 @@ def test_expand_feature_groups_includes_engineered_columns(sample_pipeline_data)
     assert "area_m2_por_quartos" in expanded.numeric_features
     assert len(expanded.all_features) == len(groups.all_features) + 34
 
+    # Desabilitando transformadores seletivamente
+    expanded_partial = expand_feature_groups(
+        groups,
+        bins_discretizer_enabled=False,
+        cluster_enabled=False,
+        geodesic_distance_enabled=False,
+        ratio_enabled=True,
+    )
+    assert "faixa_area_m2" not in expanded_partial.ordinal_features
+    assert "cluster" not in expanded_partial.categorical_features
+    assert "distancia_parque_flamboyant_km" not in expanded_partial.numeric_features
+    assert "area_m2_por_quartos" in expanded_partial.numeric_features
+
 
 def test_cast_bool_to_float():
     """Valida a conversão de colunas booleanas com nulos para array float64."""
