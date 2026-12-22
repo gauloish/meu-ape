@@ -23,6 +23,7 @@ artifacts/
 
 # Dados locais, notebooks, testes e frontend não necessários nos builds Python
 data/
-notebooks/
+notebooks/*
+!notebooks/pyproject.toml
 **/tests/
 apps/frontend/
