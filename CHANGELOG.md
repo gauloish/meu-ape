@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/gauloish/meu-ape/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+
+### Correções
+
+* **docker:** preserva notebooks/pyproject.toml no contexto de build ([#12](https://github.com/gauloish/meu-ape/issues/12)) ([cd9826c](https://github.com/gauloish/meu-ape/commit/cd9826c79265b9a1b4dee4a84618ddf10dda2452))
+
 ## [0.2.0](https://github.com/gauloish/meu-ape/compare/v0.1.0...v0.2.0) (2026-12-21)
 
 

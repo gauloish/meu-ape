@@ -1,6 +1,6 @@
 [project]
 name = "ingestion"
-version = "0.2.0"
+version = "0.2.1"
 description = "Coleta diária de anúncios do Zap Imóveis, sincronização com PostgreSQL e publicação de snapshots no Hugging Face Hub"
 readme = "README.md"
 requires-python = ">=3.12"

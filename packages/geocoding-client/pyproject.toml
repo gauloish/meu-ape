@@ -1,6 +1,6 @@
 [project]
 name = "geocoding-client"
-version = "0.2.0"
+version = "0.2.1"
 description = "Cliente Python para consumo da API de Geocodificação com suporte a batch e exponential backoff"
 readme = "README.md"
 authors = [
