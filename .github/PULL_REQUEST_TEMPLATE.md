@@ -30,7 +30,7 @@
 
 ## Checklist
 
-- [ ] O título do PR segue Conventional Commits em português (`<tipo>(<escopo>): <resumo>`)
+- [ ] O título do PR e todos os commits da branch seguem Conventional Commits em português (`<tipo>(<escopo>): <resumo>`)
 - [ ] `ruff check .` e `ruff format --check .` passam sem erros
 - [ ] `ty check` passa sem diagnósticos nos pacotes/apps afetados
 - [ ] `pytest` passa com novos testes cobrindo a alteração (quando aplicável)

@@ -26,6 +26,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     steps:
       - name: Validate PR title
@@ -65,6 +66,69 @@ jobs:
           subjectPattern: ^[^A-Z].*[^.]$
           subjectPatternError: >
             O resumo do título do PR deve iniciar com letra minúscula e não terminar com ponto final.
+
+      - name: Checkout repository for commit validation
+        if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate PR commit messages (Conventional Commits)
+        if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          pattern = re.compile(
+              r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
+              r"(\((backend|geocoding-api|ingestion|ml-worker|frontend|ml-core|"
+              r"geocoding-client|logging-config|ci|docker|docs|deps|lint|release|workflow)\))?"
+              r"!?: [^A-Z\s].*[^.\s]$"
+          )
+          revert_pattern = re.compile(r'^Revert ".+"$')
+
+          raw = subprocess.check_output(
+              ["git", "log", "--no-merges", "--format=%H%x1f%s", "HEAD^1..HEAD^2"],
+              text=True,
+          ).strip()
+
+          if not raw:
+              print("Nenhum commit não-merge encontrado no PR.")
+              sys.exit(0)
+
+          errors: list[str] = []
+          for line in raw.splitlines():
+              sha, subject = line.split("\x1f", 1)
+              short_sha = sha[:7]
+              if revert_pattern.match(subject):
+                  print(f"OK (revert): {short_sha} {subject}")
+                  continue
+              if len(subject) > 72:
+                  errors.append(
+                      f"  - {short_sha}: excede 72 caracteres ({len(subject)}): {subject}"
+                  )
+                  continue
+              if not pattern.match(subject):
+                  errors.append(
+                      f"  - {short_sha}: formato fora do padrão Conventional Commits: {subject}"
+                  )
+                  continue
+              print(f"OK: {short_sha} {subject}")
+
+          if errors:
+              print("::error::Um ou mais commits do PR não seguem Conventional Commits:")
+              for err in errors:
+                  print(err)
+              print(
+                  "\nFormato esperado (máx. 72 caracteres, início em minúscula, sem ponto final):\n"
+                  "  <tipo>(<escopo>): <resumo>"
+              )
+              sys.exit(1)
+          PY
 
   lint:
     name: Lint & Format (Ruff)
