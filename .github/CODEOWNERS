@@ -1,15 +1,18 @@
-# Proprietários padrão de revisão de código por diretório.
-# Para adicionar revisores específicos por microsserviço, inclua o @handle do GitHub
-# correspondente (ex.: /apps/ingestion/ @gauloish @outro-contribuidor).
+# Proprietários de revisão de código do monorepo Meu Apê.
+# Todos os mantenedores listados podem aprovar PRs para manter o fluxo ágil,
+# com o responsável principal de cada área listado primeiro:
+#   - @gauloish: arquitetura, backend, geocoding-api, ml-worker, packages e CI/CD
+#   - @LuisFcarmo: apps/ingestion
+#   - @MonikAlves: apps/frontend
 
-* @gauloish
+* @gauloish @LuisFcarmo @MonikAlves
 
-/.github/ @gauloish
-/packages/ml-core/ @gauloish
-/packages/geocoding-client/ @gauloish
-/packages/logging-config/ @gauloish
-/apps/backend/ @gauloish
-/apps/geocoding-api/ @gauloish
-/apps/ml-worker/ @gauloish
-/apps/ingestion/ @gauloish
-/apps/frontend/ @gauloish
+/.github/ @gauloish @LuisFcarmo @MonikAlves
+/packages/ml-core/ @gauloish @LuisFcarmo @MonikAlves
+/packages/geocoding-client/ @gauloish @LuisFcarmo @MonikAlves
+/packages/logging-config/ @gauloish @LuisFcarmo @MonikAlves
+/apps/backend/ @gauloish @LuisFcarmo @MonikAlves
+/apps/geocoding-api/ @gauloish @LuisFcarmo @MonikAlves
+/apps/ml-worker/ @gauloish @LuisFcarmo @MonikAlves
+/apps/ingestion/ @LuisFcarmo @gauloish @MonikAlves
+/apps/frontend/ @MonikAlves @gauloish @LuisFcarmo
