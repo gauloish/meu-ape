@@ -13,7 +13,7 @@ O repositório adota o **GitHub Flow**:
 3. Crie uma branch a partir da `main` atualizada seguindo o padrão `<tipo>/<escopo>-<descricao-curta>`:
    ```bash
    git checkout main
-   git pull origin main
+   git pull origin main --tags
    git checkout -b feat/frontend-mapa-interativo
    ```
    Exemplos válidos:
@@ -26,19 +26,21 @@ O repositório adota o **GitHub Flow**:
    git fetch origin
    git rebase origin/main
    ```
-5. Após a aprovação do PR e dos checks obrigatórios de CI, a integração na `main` ocorre exclusivamente via **Squash and merge**, com deleção automática da branch de origem.
+5. Após a aprovação do PR e dos checks obrigatórios de CI, a integração na `main` ocorre via **Create a merge commit** (preservando os commits individuais da branch + o commit de merge na `main`), com deleção automática da branch de origem.
 
 ---
 
-## 2. Política de Merge e Título do Pull Request
+## 2. Política de Merge, Commits e Título do Pull Request
 
-Como o repositório utiliza **Squash and merge**, o **título do Pull Request** torna-se a mensagem do commit final na `main` e alimenta automaticamente o `CHANGELOG.md` e o versionamento SemVer.
+Como o repositório utiliza **Create a merge commit**, **todos os commits individuais da branch entram no histórico da `main`** (acompanhados do commit de merge) e são lidos diretamente pelo **Release Please** para compor o `CHANGELOG.md` e o incremento SemVer.
 
-Todo título de PR deve seguir **Conventional Commits** em português (norma culta), com no máximo **72 caracteres** e sem ponto final:
+Por isso, **tanto o título do Pull Request quanto cada commit individual da branch** devem ser atômicos e seguir **Conventional Commits** em português (norma culta), com no máximo **72 caracteres**, início em minúscula após `:` e sem ponto final (validados automaticamente pelo CI):
 
 ```text
 <tipo>(<escopo>): <resumo conciso no presente ou imperativo>
 ```
+
+> **Atenção:** evite commits genéricos como `wip`, `ajustes` ou `fix bug` antes de abrir o PR. Caso crie commits temporários localmente, organize-os com `git rebase -i origin/main` antes do push para que cada commit reflita uma mudança lógica coerente.
 
 ### Tipos permitidos
 
@@ -56,7 +58,7 @@ Todo título de PR deve seguir **Conventional Commits** em português (norma cul
 | `chore` | Manutenção geral e tarefas administrativas | Sem bump automático |
 | `revert` | Reversão de um commit anterior | Conforme alteração |
 
-Para mudanças incompatíveis (*breaking changes*), adicione `!` após o tipo/escopo (ex.: `feat(backend)!: altera contrato JSON de /api/v1/predict`) e descreva o impacto na seção `BREAKING CHANGE:` do corpo do PR.
+Para mudanças incompatíveis (*breaking changes*), adicione `!` após o tipo/escopo (ex.: `feat(backend)!: altera contrato JSON de /api/v1/predict`) e descreva o impacto no rodapé `BREAKING CHANGE:` do commit correspondente.
 
 ### Escopos padronizados do monorepo
 
@@ -89,12 +91,12 @@ done
 
 ## 4. Versionamento e Deploy Contínuo
 
-- **Versionamento único (SemVer):** o monorepo compartilha uma versão única declarada no [pyproject.toml](pyproject.toml) raiz e gerenciada automaticamente pelo **Release Please** (`.github/workflows/release-please.yml`).
+- **Versionamento único (SemVer):** o monorepo compartilha uma versão única declarada no [pyproject.toml](pyproject.toml) raiz (replicada nos demais `pyproject.toml` via `extra-files`) e gerenciada automaticamente pelo **Release Please** (`.github/workflows/release-please.yml`).
 - A cada merge na `main`:
   1. Os workflows de **CD** disparam o deploy contínuo dos serviços atualizados em produção.
-  2. O **Release Please** cria ou atualiza um *Release PR* acumulando o `CHANGELOG.md` e o incremento de versão conforme os commits semânticos.
+  2. O **Release Please** analisa os commits integrados e cria ou atualiza um *Release PR* acumulando o `CHANGELOG.md` e o incremento de versão conforme os commits semânticos.
   3. Ao aprovar e fazer merge do *Release PR*, o GitHub gera automaticamente a tag `vX.Y.Z` e a respectiva GitHub Release.
-- Para promover oficialmente a versão `1.0.0` no lançamento, basta incluir `Release-As: 1.0.0` no rodapé de um commit/PR na `main`.
+- Para promover oficialmente a versão `1.0.0` no lançamento, basta incluir `Release-As: 1.0.0` no rodapé de um commit integrado à `main`.
 
 ---
 
@@ -103,14 +105,15 @@ done
 Para aplicar integralmente este fluxo no repositório remoto:
 
 1. **Settings → General → Pull Requests:**
-   - Habilitar apenas **Allow squash merging** (com padrão *Pull request title and description* ou *Pull request title*).
-   - Desabilitar *Allow merge commits* e *Allow rebase merging*.
+   - Habilitar apenas **Allow merge commits**.
+   - Desabilitar *Allow squash merging* e *Allow rebase merging*.
    - Habilitar **Automatically delete head branches**.
-2. **Settings → Rules → Rulesets (nova regra para `main`):**
+2. **Settings → Rules → Rulesets (regra da `main`):**
    - **Restrict deletions** e **Block force pushes**.
+   - Manter **Require linear history desabilitado** (obrigatório para permitir *merge commits*).
    - **Require a pull request before merging** (mínimo de 1 aprovação, *Dismiss stale pull request approvals when new commits are pushed* e *Require review from Code Owners*).
    - **Require status checks to pass** selecionando:
-     - `PR Title (Conventional Commits)`
+     - `PR Title (Conventional Commits)` *(valida tanto o título quanto todos os commits do PR)*
      - `Lint & Format (Ruff)`
      - `Typecheck & Tests`
 3. **Settings → Actions → General → Workflow permissions:**
