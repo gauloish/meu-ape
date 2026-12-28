@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/gauloish/meu-ape/compare/v0.2.1...v0.2.2) (2026-12-28)
+
+
+### Documentação
+
+* **workflow:** adota create a merge commit na governança do projeto ([d001d54](https://github.com/gauloish/meu-ape/commit/d001d54a75225c140c9a29ffbd5852998aa0f677))
+* **workflow:** adota merge commits, CODEOWNERS e validação de commits ([#14](https://github.com/gauloish/meu-ape/issues/14)) ([171ef04](https://github.com/gauloish/meu-ape/commit/171ef04891a5cb669e38df14e65b769b254c5312))
+
 ## [0.2.1](https://github.com/gauloish/meu-ape/compare/v0.2.0...v0.2.1) (2026-12-22)
 
 
